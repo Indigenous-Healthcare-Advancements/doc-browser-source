@@ -5,8 +5,8 @@ Copyright (C) 2026 John R Reeves III. GPL-2.0-or-later.
 The page a player opens to take one seat in a shared room: the player's own
 game board runs in the player's browser and is linked to a room that runs the
 rest of the cabinet. This folder is the page exactly as it is served, copied
-from doc-web commit 59b6234 (59b6234876cbd6bdc4a4c5a2b2ad8fd268e4f837,
-2026-11-28): the page and 54 modules. There is no build step; the modules are
+from doc-web commit fc7f471 (fc7f47119ee7a967803ea6499d1ddf99aac2ce1d,
+2026-11-29): the page and 56 modules. There is no build step; the modules are
 served as written.
 
 ## Served layout

@@ -17,7 +17,7 @@
 // Copyright (C) 2026 John R Reeves III
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// init: { port, slot, roomTag, mailbox }; relink: { port, resume } (a new link to the held station). From the page: { type: 'start' }
+// init: { port, slot, roomTag, mailbox, ends? }; relink: { port, resume } (a new link to the held station). From the page: { type: 'start' }
 // (the board is installed) starts the clock; { type: 'card-write', seq,
 // bytes }; { type: 'report', body } (a seat report, mp-wire.js); { type: 'leave', reason }; { type: 'stall', ms } (lab: hold all
 // sending and delivery for ms, a link stall test); { type: 'stop' }.
@@ -44,6 +44,9 @@ let receiver = createFrameReceiver();
 const logger = createSeatLogger();
 let pendingDown = null; // newest decoded assembled frame not yet delivered: { seq, frame }
 let lastTxSeq = 0;
+// The room end reasons the page has its own words for (init ends, room-closing.js SEAT_END_REASONS), named in every
+// hello so the room tells this seat only reasons it knows. A page that gives none (the standby, an older page) names none.
+let ends = [];
 const stats = { ticks: 0, released: 0, notAtBarrier: 0, upSent: 0, upBytes: 0, downApplied: 0, downDelivered: 0, downBytes: 0, lateResets: 0, stallTicks: 0, clockFaults: 0, logEntries: 0, logMessages: 0 };
 // What the player sees: the gaps between released vblanks (frame times,
 // buckets up to 20, 34, 50 and 100 ms, and over), and runs of vblanks in a
@@ -178,7 +181,7 @@ function bindPort(p0, resume) {
   port = p0;
   port.onmessage = guarded('port', (ev) => {
     const p = ev.data;
-    if (p.type === 'open') { open = true; send(T.hello, utf8(JSON.stringify({ build: MP_BUILD, ...(resume ? { resume } : {}) }))); post({ type: 'open' }); return; }
+    if (p.type === 'open') { open = true; send(T.hello, utf8(JSON.stringify({ build: MP_BUILD, ...(resume ? { resume } : {}), ...(ends.length ? { ends } : {}) }))); post({ type: 'open' }); return; }
     if (p.type === 'closed') { goneNow(p.reason || 'closed'); return; }
     if (p.data instanceof ArrayBuffer) onMessage(p.data, p.ch);
   });
@@ -196,6 +199,7 @@ self.onmessage = guarded('page', (e) => {
   if (m.type === 'init') {
     cfg = { ...m };
     views = mailboxViews(m.mailbox);
+    ends = Array.isArray(m.ends) ? m.ends.filter((r) => typeof r === 'string' && /^[a-z_]{1,40}$/.test(r)).slice(0, 16) : [];
     bindPort(m.port, null);
     // direct (the room's standby, mp-room-standby.js): the port goes straight to the room's link worker and is open now.
     if (m.direct === true) { open = true; send(T.hello, utf8(JSON.stringify({ build: MP_BUILD }))); post({ type: 'open' }); }
