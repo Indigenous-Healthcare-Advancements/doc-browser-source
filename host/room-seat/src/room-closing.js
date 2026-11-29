@@ -211,11 +211,62 @@ export const SEAT_OPERATOR_TEXT = 'An operator ended your seat.';
 // The lobby's note codes (room-closing.js markSeatEndNote: lower case letters and underscores, at most 24).
 export const SEAT_SLOW_NOTE = 'slow_device';
 export const SEAT_OPERATOR_NOTE = 'operator_end';
+// THE FIELD FAULT (field rooms, 2026-11-28; docs/field-rooms-plan.md decision 3, John R Reeves III, MHA, option A: "a
+// is okay"). One board runs every computer horse of a field room (mp-room-field.js). If it fails in a race, that race
+// is void for everyone: the room ends each seat entered in it (mp-room.js endSeatByRoom, kind 'field'; markRoomEnd why
+// field_fault: no fault, no rest, the horse as it was after its last saved race) and the seat goes back to the lobby,
+// free to join again. The room keeps running, so the restart's words are not quite true; these are the fault's own.
+// The seat page takes the reason as it takes the two above (roomEndOfSeat) and leaves the lobby its note.
+export const SEAT_FIELD_REASON = 'field';
+// Wording approved by John R Reeves III, MHA, 2026-11-28 ("wording okay"), with the lobby's line (doc-arcade
+// lib/roomSeatHandoff SEAT_END_NOTE_TEXT.field_fault).
+export const SEAT_FIELD_TEXT = 'A fault in the room stopped this race. It does not count: your horse is as it was after its last saved race. You will go back to the lobby in a moment and can join again.';
+export const SEAT_FIELD_NOTE = 'field_fault';
+// THE IDLE SEAT (2026-11-29; John R Reeves III, MHA chose "Free idle seats": "A seat that sits out 3 races in a row
+// without entering is closed after the next race. Frees a forgotten tab quickly."). The room server counts, for each
+// seated lease, the races in a row the master latched without it (manager.mjs, idle-seats.mjs). At the results of
+// the race after the third, it ends the seat (mp-room.js idleEndSeat, endSeatByRoom kind 'idle'; markRoomEnd why
+// idle_seat): no fault, no race charged, the lease closes server_closed. Never mid race: the seat is in no race and
+// the end comes at a results screen. A seat page that did not name this reason in its hello is never ended for it
+// (an older page would take a reason it does not know as the closing eject).
+export const SEAT_IDLE_REASON = 'idle';
+// Wording approved by John R Reeves III, MHA, 2026-11-29 ("Approve as written"), with the lobby's line (doc-arcade lib/roomSeatHandoff
+// SEAT_END_NOTE_TEXT.idle_seat).
+export const SEAT_IDLE_TEXT = 'Your seat sat out four races in a row, so it was freed for other players. Your horse is unchanged. You will go back to the lobby in a moment and can join again.';
+export const SEAT_IDLE_NOTE = 'idle_seat';
 // What a seat page does with an eject reason of this kind: { note, text } or null (any other reason).
 export function roomEndOfSeat(reason) {
   if (reason === SEAT_SLOW_REASON) return { note: SEAT_SLOW_NOTE, text: SEAT_SLOW_TEXT };
   if (reason === SEAT_OPERATOR_REASON) return { note: SEAT_OPERATOR_NOTE, text: SEAT_OPERATOR_TEXT };
+  if (reason === SEAT_FIELD_REASON) return { note: SEAT_FIELD_NOTE, text: SEAT_FIELD_TEXT };
+  if (reason === SEAT_IDLE_REASON) return { note: SEAT_IDLE_NOTE, text: SEAT_IDLE_TEXT };
   return null;
+}
+// WHICH SEAT PAGES KNOW A REASON. A seat page from before the field fault takes an eject reason it does not know as
+// the closing eject (mp-seat.js: its card leave, closed as a finish), which a field fault must never be. So a seat
+// page names the room end reasons it has its own words for (SEAT_END_REASONS) in the hello its link worker sends
+// (mp-seat.js gives them in the link's init; mp-seat-link-worker.js puts them in each hello, a relink's too), the
+// room's link worker passes them on cleaned (seatEndReasons), and the room page keeps them with the seat (mp-room.js
+// s.seatEnds). The room sends SEAT_FIELD_REASON only to a seat that named it; any other seat (an older page names
+// none) is told the restart, whose words every seat page has (fieldEndReason). MP_BUILD does not change for this.
+export const SEAT_END_REASONS = Object.freeze([ROOM_RESTART_REASON, SEAT_SLOW_REASON, SEAT_OPERATOR_REASON, SEAT_FIELD_REASON, SEAT_IDLE_REASON]);
+// A hello's list as it came over the link, cleaned: at most SEAT_END_REASONS_MAX names, each as an eject reason goes
+// (here lower case letters and underscores, at most 40), no repeats. Anything else is none.
+export const SEAT_END_REASONS_MAX = 16;
+export function seatEndReasons(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const r of v.slice(0, SEAT_END_REASONS_MAX)) if (typeof r === 'string' && /^[a-z_]{1,40}$/.test(r) && !out.includes(r)) out.push(r);
+  return out;
+}
+// The reason a field fault is told with: its own to a seat whose hello named it, else the restart's.
+export function fieldEndReason(ends) {
+  return Array.isArray(ends) && ends.includes(SEAT_FIELD_REASON) ? SEAT_FIELD_REASON : ROOM_RESTART_REASON;
+}
+// May the room end this seat as idle? Only a seat whose hello named the idle reason (it has the words); any other is
+// left seated (no other words fit, and an unknown reason would be its closing eject).
+export function idleEndKnown(ends) {
+  return Array.isArray(ends) && ends.includes(SEAT_IDLE_REASON);
 }
 // The room waits this long between telling a seat and ending its link, so the words arrive and the seat's own
 // close and saves go first.

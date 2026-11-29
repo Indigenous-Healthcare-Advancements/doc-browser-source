@@ -149,6 +149,18 @@ let firstPostAt = 0;
 // Absolute time the current run first entered the vblank barrier (0 none).
 let barrierAt = 0;
 let tracking = false;
+// The field board (lb-field-board.js; field rooms, approved by John R Reeves III, MHA 2026-11-28): null unless the
+// room page sends 'field-start'. The module is imported then, so a seat page never fetches it.
+let fieldBoard = null;
+let fieldLoad = null;
+async function fieldOf(m) {
+  if (fieldBoard) return fieldBoard;
+  if (!Module || !cfg || !(cfg.seat > 0) || !cfg.mailbox) throw new Error('not a satellite board');
+  if (!fieldLoad) fieldLoad = import('./lb-field-board.js');
+  const { createFieldBoard } = await fieldLoad;
+  if (!fieldBoard) fieldBoard = createFieldBoard({ Module, mailbox: cfg.mailbox, node: cfg.seat, n: cfg.n, table: m.table, log: (t) => post('log', { text: t }) });
+  return fieldBoard;
+}
 
 // After a retro_run on a race screen board: a newly drawn frame goes to the
 // page with its frame count and sync index; nothing is posted for a run
@@ -364,6 +376,8 @@ async function init(msg) {
     // start request matters to the page.
     post: (m) => {
       if (tracking && firstPostAt === 0) firstPostAt = absNowMs();
+      // The field board builds its stations' frames from each frame the core publishes (lb-field-board.js onPost).
+      if (fieldBoard && m && m.type === 'linkbus-tx') fieldBoard.onPost();
       if (m && m.type === 'linkbus-start-partners') post('start-partners', { slaves: m.slaves });
     },
   };
@@ -600,6 +614,7 @@ async function runBoard() {
     }
     if (latch) latch.update({ preMs: barrierAt > 0 ? barrierAt - startAbs : NaN, lateMs: dueAbs > 0 ? readSeatLate(pace, msg.seat) : NaN });
     if (trace) traceWrite(trace, [f + 1, startAbs, absNowMs(), firstPostAt, mask, vbStart, dueAbs, latch ? latch.leadMs : -1, barrierAt]);
+    if (fieldBoard) fieldBoard.afterFrame();
     if (present) postFrame(f + 1);
     if (cardWatch && (f + 1) % 30 === 0) cardWatch.poll();
     // The game ejected the card in this frame (the core's log): the card file's last look, then the page is told.
@@ -749,6 +764,11 @@ self.onmessage = async (e) => {
       // program counter and its state hashes, read between two frames. Read only: shim_dbg_ram_word copies a word out
       // of the core's RAM array and the hash is the one every sample already takes; nothing is written.
       post('hang-peek', { id: m.id, ...hangPeekReply({ game: cfg && cfg.game, running: frameLoopOn, word: (a) => Module._shim_dbg_ram_word(a & 0x1ffffff), hash: stateHash }) });
+    } else if (m.type === 'field-check' || m.type === 'field-start' || m.type === 'field-stop' || m.type === 'field-stats') {
+      // The field board (the room page's mp-room-field.js): answered between two frames.
+      let r;
+      try { r = m.type === 'field-start' || m.type === 'field-check' ? (await fieldOf(m)).message(m) : fieldBoard ? fieldBoard.message(m) : { ok: true, on: false, stats: null }; } catch (err) { r = { ok: false, why: String(err && err.message ? err.message : err).slice(0, 200) }; }
+      post('field-reply', { id: m.id, r });
     } else if (m.type === 'shot') {
       post('shot', { status: linkStatus() });
     }

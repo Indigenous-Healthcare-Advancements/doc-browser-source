@@ -1,0 +1,83 @@
+// field-map.js: where the field board's words sit in guest RAM, per edition
+// and seat count (the field board: one room board that runs every computer
+// runner of the stations no player holds; lb-field-board.js, mp-room-field.js).
+// Copyright (C) 2026 John R Reeves III
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Addresses only (guest RAM words the game itself reads and writes); no game
+// bytes. Each was read on running boards before any write, and the writes
+// proved in lab rooms (doc-lab research-virtual-station-1123 LAB-NOTES.txt,
+// "ADDRESSES CONFIRMED FIRST HAND", 2026-11-23): Rev C (link tag 1) at four
+// and eight seats, and Rev C Rebalanced (link tag 2, built in page memory
+// from Rev C's game file) at eight seats, where every word read the same.
+// Approved for production by John R Reeves III, MHA, 2026-11-28 ("plan
+// approved with your recommendations").
+//
+// Words (u32 unless said):
+//   NODES   the ring's node count the game consumes up to (seats + 1 stock)
+//   CNT     the count table: runners per station, one u32 per station
+//   PTRS    the runner object pointer table (12 pointers)
+//   RENDER  the packed render blocks (160 bytes per runner)
+//   SEND    this board's send buffer (slot size mode); its tag at + 36 is 16
+//   RX      the receive slots (slot size mode): station k's at RX + SLOT k
+//   SLOT    the slot payload bytes; PER_SLOT records of 240 bytes after 96
+//   STOCK   the stock count table
+// Any other edition or seat count has no map: fieldMapFor gives null and a
+// room refuses field mode (config.mjs, mp-room.js) and runs stock.
+
+export const RUNNERS = 12;
+export const REC_BYTES = 240;
+export const SLOT_HDR_BYTES = 96;
+export const SEND_TAG = 16;
+
+const REV_C = Object.freeze({
+  NODES: 0x0C21A130, CNT: 0x0C21A48C, PTRS: 0x0C21B604, RENDER: 0x0C222C68,
+  4: Object.freeze({ SEND: 0x0C3B7CC8, RX: 0x0C3B7FF8, SLOT: 816, PER_SLOT: 3, STOCK: Object.freeze([3, 3, 3, 3]) }),
+  8: Object.freeze({ SEND: 0x0C3B9CA8, RX: 0x0C3B9EE8, SLOT: 576, PER_SLOT: 2, STOCK: Object.freeze([2, 2, 2, 2, 1, 1, 1, 1]) }),
+});
+
+// By link tag (editions.js linkTag): 1 Rev C, 2 Rev C Rebalanced (the same RAM layout, proved at eight seats; four
+// seats on Rebalanced is mapped on the same reasoning and must pass its lab proof before a room uses it).
+const BY_TAG = new Map([[1, REV_C], [2, REV_C]]);
+
+// THE FIELD TABLE: one Int32 SharedArrayBuffer of 2 n words shared by the cabinet (lb-cabinet.js), the field board's
+// worker (lb-field-board.js) and the hub (lb-hub-worker.js runNet), n the ring's node count:
+//   word k       node k's slot frames are made by the field board on node F: F + 1 (0: not fed)
+//   word n + j   1: the hub reads node j's own slot frames from j's field override mailbox, not from j's mailbox
+//                (the field board's own station: what the core publishes there carries the wrong runners)
+export const fieldTableBytes = (n) => 8 * n;
+export const FED_WORD = (k) => k;
+export const OVER_WORD = (n, j) => n + j;
+
+/** The field map for a link tag and a seat count, or null when that edition or seat count has none. */
+export function fieldMapFor(linkTag, seats) {
+  const ed = BY_TAG.get(linkTag);
+  const g = ed ? ed[seats] : null;
+  if (!g) return null;
+  return Object.freeze({ NODES: ed.NODES, CNT: ed.CNT, PTRS: ed.PTRS, RENDER: ed.RENDER, SEND: g.SEND, RX: g.RX, SLOT: g.SLOT, PER_SLOT: g.PER_SLOT, STOCK: g.STOCK, seats });
+}
+
+/** The first runner of station k (1 based) under a stock count table. */
+export const firstRunnerOf = (stock, k) => stock.slice(0, k - 1).reduce((a, b) => a + b, 0);
+
+/** The words the read only pre-check reads on a linked board, before any write. */
+export function precheckAddrs(map) {
+  return [map.NODES, ...map.STOCK.map((_, i) => map.CNT + 4 * i), ...Array.from({ length: RUNNERS }, (_, i) => map.PTRS + 4 * i), map.SEND + 36];
+}
+
+const inRam = (a) => a >>> 0 >= 0x0C000000 && a >>> 0 < 0x0E000000;
+
+/**
+ * The read only pre-check (pure): the words precheckAddrs read, in that order, on a board that is linked and has
+ * NOT been changed yet. Null when they look as the map expects (stock node count, stock counts, twelve runner
+ * pointers in RAM, the send tag), else why not. A board that fails it is never written.
+ */
+export function precheckProblem(map, words) {
+  if (!Array.isArray(words) || words.length !== 1 + map.STOCK.length + RUNNERS + 1) return 'no words';
+  const w = words.map((x) => x >>> 0);
+  if (w[0] !== map.seats + 1) return `node count ${w[0]}, not ${map.seats + 1}`;
+  for (let i = 0; i < map.STOCK.length; i++) if (w[1 + i] !== map.STOCK[i]) return `station ${i + 1} count ${w[1 + i]}, not ${map.STOCK[i]}`;
+  for (let i = 0; i < RUNNERS; i++) if (!inRam(w[1 + map.STOCK.length + i])) return `runner ${i} pointer ${w[1 + map.STOCK.length + i].toString(16)} is not in RAM`;
+  if (w[w.length - 1] !== SEND_TAG) return `send tag ${w[w.length - 1]}, not ${SEND_TAG}`;
+  return null;
+}

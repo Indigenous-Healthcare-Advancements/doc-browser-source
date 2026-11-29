@@ -46,7 +46,7 @@ import { parseNetem, createNetem } from './mp-netem.js';
 import { encodeSeatReport, reportText } from './mp-wire.js';
 import { createSeatLeave, cardEjectRequest, CARD_EJECT_WAIT_MS } from './mp-seat-eject.js';
 import { closingFromReply, ejectAfterRace, closingNoticeText, LEAVE_SETTLE_MS, POST_MS, EJECT_SAVE_MS } from './room-closing.js';
-import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, roomEndOfSeat } from './room-closing.js';
+import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, roomEndOfSeat, SEAT_END_REASONS } from './room-closing.js';
 import { REVC_GAME } from './mp-entry-watch.js';
 import { createPublicPolicy } from './mp-public.js';
 import { roomSeatIntake, seatMetas, isReload, handoffIceServers, mainViewIceServers, isRoomSlot, seatWaitCard, horseLabel, serverNow, wayBackWords } from './room-seat-handoff.js';
@@ -494,7 +494,8 @@ link.onmessage = (e) => {
   if (m.type === 'refused') { state.refused = m.reason; state.phase = 'refused'; msg.textContent = `The room refused this seat (${m.reason}).`; offerEnded(); return; }
   if (m.type === 'taken') { stationMine = true; if (m.info && typeof m.info.resume === 'string') resumeInfo = { key: m.info.resume, ms: Number(m.info.resumeMs) || 0 }; if (state.warm) { state.warm = false; if (seatInput) seatInput.unholdWhenIdle('warm'); msg.textContent = settings ? (newHorseWaiting() ? `Seat ${settings.slot}. ${NEW_HORSE_START_TEXT}` : `Seat ${settings.slot}. You can enter the next race.`) : msg.textContent; } return; }
   if (m.type === 'card-ack') { state.cardAcks.push(m.verdict); return; }
-  // The room ends this one seat (room-closing.js: its board does not run at full speed, or the operator ended it).
+  // The room ends this one seat (room-closing.js: its board does not run at full speed, the operator ended it, or the
+  // field board failed in its race, which is void).
   if (m.type === 'eject' && roomEndOfSeat(m.reason)) { roomEndsSeat(roomEndOfSeat(m.reason)); return; }
   // The room is restarting (room-closing.js ROOM_RESTART_REASON): said at once, saved, and back to the lobby.
   if (m.type === 'eject' && m.reason === ROOM_RESTART_REASON) { roomRestarting(); return; }
@@ -648,7 +649,8 @@ if (intake && intake.go) {
   // Only a page that can run beats the lease (isolated, a room slot).
   if (lease) { lease.start(); msg.textContent = 'Joining your room.'; }
   const ch = new MessageChannel();
-  link.postMessage({ type: 'init', port: ch.port2, slot: peek.slot, roomTag: parseInt(peek.tag, 16) >>> 0, mailbox }, [ch.port2]);
+  // ends: the room end reasons this page has its own words for (room-closing.js SEAT_END_REASONS), named in the hello.
+  link.postMessage({ type: 'init', port: ch.port2, slot: peek.slot, roomTag: parseInt(peek.tag, 16) >>> 0, mailbox, ends: [...SEAT_END_REASONS] }, [ch.port2]);
   // A refusal that may clear by itself is not final: 'busy' and 'slot busy'
   // (another seat is being checked, or the slot has its pending sockets),
   // 'no such room' and 'slot not open' (the room's signalling is
