@@ -64,3 +64,8 @@ before the page is served.
   files the lobby will serve (doc-web 8d39654, Rev C Rebalanced seats). 154 source
   files. `/room-seat`: the page, 54 modules and the room seat core, all matching
   the tag. `/pilot` is unchanged since `web-2026.11.26-1` and is not recorded again.
+- `web-2026.11.28-1`: recorded 2026-11-29 before the production deploy, from the
+  files the lobby will serve (doc-web 59b6234: the room seat core with Flycast
+  patch 0011, `SOURCE.md` section 10). 157 source files. `/room-seat`: the page,
+  54 modules and the room seat core (`v2.6-329-g9f61211c3`), all matching the
+  tag. `/pilot` is unchanged since `web-2026.11.26-1` and is not recorded again.
