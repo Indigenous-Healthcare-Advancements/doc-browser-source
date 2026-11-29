@@ -69,3 +69,9 @@ before the page is served.
   patch 0011, `SOURCE.md` section 10). 157 source files. `/room-seat`: the page,
   54 modules and the room seat core (`v2.6-329-g9f61211c3`), all matching the
   tag. `/pilot` is unchanged since `web-2026.11.26-1` and is not recorded again.
+- `web-2026.11.29-1`: recorded 2026-11-29 before the production deploy, from the
+  files the lobby will serve (doc-web fc7f471: field rooms, names at the gate, the
+  idle seat). 161 source files. `/room-seat`: the page, 56 modules (two new: the
+  field board and its address map) and the room seat core, unchanged since
+  `web-2026.11.28-1`, all matching the tag. `/pilot` is unchanged since
+  `web-2026.11.26-1` and is not recorded again.
