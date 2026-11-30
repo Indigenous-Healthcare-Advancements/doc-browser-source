@@ -61,6 +61,35 @@ function usesSpace(t) {
   return SPACE_ROLES.has(role);
 }
 
+// THE PARTY PANEL (DOC Home Phase 2 step 1 spike; home mode only). On DOC Home's party screen one window holds several
+// seat pages as same-origin frames, and the party page (the window in focus) reads every controller and key itself.
+// A seat in such a frame takes its port 0 buttons from the party page by postMessage instead of reading
+// navigator.getGamepads (which would give every frame the first pad): { type: PARTY_INPUT_TYPE, mask }, a mask of
+// joypad ids. Only a message from this frame's own parent, from this page's own origin, counts, and only the seat's
+// action buttons (SEAT_ACTION_IDS) pass; Coin, Test and Service never do. The party page sends on every change and
+// again at least every PARTY_RESEND_MS; with nothing from it for PARTY_STALE_MS the panel lets go (a party page that
+// died leaves nothing held). Losing the focus (blur, hidden) lets go of this frame's own keys and touches but not the
+// party page's buttons: in a party window a frame's focus means nothing, and a blur release would drop a held button
+// until the party page's next message.
+export const PARTY_INPUT_TYPE = 'doc-party-input';
+export const PARTY_RESEND_MS = 250;
+export const PARTY_STALE_MS = 1000;
+const PARTY_MASK = Object.values(SEAT_ACTION_IDS).reduce((m, id) => m | (1 << id), 0) & ~BLOCKED_MASK;
+// A party panel: home mode, opened as /room-seat?party=1, and either in a frame whose parent is this page's own
+// origin or (Phase 2 step 2, a panel popped out into its own window) in a window whose opener is this page's own
+// origin. partyOwner names which of the two passes the buttons: the parent, else the opener, else null.
+export function partyOwner(win, home) {
+  if (!home || !win) return null;
+  try {
+    if (new URLSearchParams(win.location.search).get('party') !== '1') return null;
+    const origin = win.location.origin;
+    if (win.parent && win.parent !== win) return win.parent.location.origin === origin ? win.parent : null;
+    if (win.opener && win.opener !== win && win.opener.location.origin === origin) return win.opener;
+    return null;
+  } catch { return null; }
+}
+export function partyFrame(win, home) { return partyOwner(win, home) !== null; }
+
 const idAction = new Map(Object.entries(SEAT_ACTION_IDS).map(([a, id]) => [id, a]));
 // The published defaults, derived from input-map.js so they never drift from the pilot's.
 export function seatDefaultControls() {
@@ -135,7 +164,7 @@ export function seatGamepadMap(c) {
 // buffer goes to the board's init message as `input` (lb-board-worker.js). The page keeps the buffer's port 0 in
 // step with the input state on every change, and polls connected controllers once per animation frame.
 // storage defaults to the page's localStorage, READ ONLY here (this module never writes it).
-export function createRoomSeatInput({ win = globalThis.window, storage } = {}) {
+export function createRoomSeatInput({ win = globalThis.window, storage, party = false } = {}) {
   if (storage === undefined) { try { storage = win && win.localStorage ? win.localStorage : null; } catch { storage = null; } }
   const buffer = allocateInputBuffer();
   const i32 = new Int32Array(buffer);
@@ -151,7 +180,10 @@ export function createRoomSeatInput({ win = globalThis.window, storage } = {}) {
   let asked = false;
   const holds = new Set();
   const applySuspend = () => { const on = asked || holds.size > 0; if (on) clearTouch(); inner.suspend(on); };
-  const mask = (port) => (port === 0 && !inner.suspended() ? (inner.mask(0) | touchMask) & ~BLOCKED_MASK : inner.mask(port));
+  // The party page's buttons (a party panel only; see THE PARTY PANEL).
+  let partyMask = 0;
+  let partyTimer = 0;
+  const mask = (port) => (port === 0 && !inner.suspended() ? (inner.mask(0) | touchMask | partyMask) & ~BLOCKED_MASK : inner.mask(port));
   // The input state as input-map.js makes it, with the pad's presses folded into port 0.
   const input = Object.freeze({
     onKey: inner.onKey,
@@ -164,6 +196,8 @@ export function createRoomSeatInput({ win = globalThis.window, storage } = {}) {
       if (id < 0 || id > 15) return 0;
       return (m >> id) & 1;
     },
+    // A party panel's buttons are the party page's to let go (it sends 0, or goes silent): not cleared here, which
+    // every blur and hidden reaches (bindKeyboard too).
     releaseAll() { clearTouch(); inner.releaseAll(); },
     setMaps(maps) { clearTouch(); inner.setMaps(maps); },
     suspend(on) { asked = !!on; applySuspend(); },
@@ -226,6 +260,18 @@ export function createRoomSeatInput({ win = globalThis.window, storage } = {}) {
   };
   if (doc && typeof doc.addEventListener === 'function') doc.addEventListener('click', onPageClick);
   const release = () => input.releaseAll();
+  const setParty = (m) => { if (m !== partyMask) { partyMask = m; padChanged(); } };
+  const onMessage = (e) => {
+    // Only the party page itself: this frame's parent, or this window's opener when it has no parent (never itself).
+    const owner = win.parent && win.parent !== win ? win.parent : win.opener;
+    if (!e || !owner || owner === win || e.source !== owner || e.origin !== (win.location && win.location.origin)) return;
+    const d = e.data;
+    if (!isPlainObject(d) || d.type !== PARTY_INPUT_TYPE || !Number.isInteger(d.mask)) return;
+    if (partyTimer && win.clearTimeout) win.clearTimeout(partyTimer);
+    partyTimer = win.setTimeout ? win.setTimeout(() => { partyTimer = 0; setParty(0); }, PARTY_STALE_MS) : 0;
+    setParty(d.mask & PARTY_MASK);
+  };
+  if (party && win && typeof win.addEventListener === 'function') win.addEventListener('message', onMessage);
   const onVisibility = () => { if (win.document && win.document.visibilityState === 'hidden') release(); };
   if (win && typeof win.addEventListener === 'function') {
     win.addEventListener('blur', release);
@@ -239,7 +285,8 @@ export function createRoomSeatInput({ win = globalThis.window, storage } = {}) {
     try { input.pollGamepads(win.navigator && win.navigator.getGamepads ? win.navigator.getGamepads() : null); } catch { /* no pads */ }
     raf = win.requestAnimationFrame ? win.requestAnimationFrame(poll) : 0;
   };
-  if (win && win.requestAnimationFrame) raf = win.requestAnimationFrame(poll);
+  // A party panel reads no controller itself: the party page owns them all.
+  if (!party && win && win.requestAnimationFrame) raf = win.requestAnimationFrame(poll);
   // A storage change from another tab (the cabinet seat's mapper, or a later panel here) applies at once.
   const reload = () => { controls = loadSeatControls(storage); input.setMaps({ keyboardMap: seatKeyboardMap(controls), gamepadMap: seatGamepadMap(controls) }); };
   const onStorage = (e) => { if (!e || e.key === SEAT_CONTROLS_KEY || e.key === null) reload(); };
@@ -249,6 +296,7 @@ export function createRoomSeatInput({ win = globalThis.window, storage } = {}) {
   function unholdWhenIdle(reason) {
     const key = String(reason);
     const held = () => {
+      if (party) return partyMask !== 0;
       try {
         const pads = win && win.navigator && win.navigator.getGamepads ? win.navigator.getGamepads() : null;
         return !!pads && Array.from(pads).some((p) => p && p.connected && Array.from(p.buttons || []).some((b) => b && (b.pressed || b.value > 0.5)));
@@ -270,10 +318,13 @@ export function createRoomSeatInput({ win = globalThis.window, storage } = {}) {
       win.removeEventListener('keydown', onSpace);
       win.removeEventListener('visibilitychange', onVisibility);
       win.removeEventListener('storage', onStorage);
+      win.removeEventListener('message', onMessage);
       if (win.document && typeof win.document.removeEventListener === 'function') { win.document.removeEventListener('visibilitychange', onVisibility); win.document.removeEventListener('click', onPageClick); }
     }
+    if (partyTimer && win.clearTimeout) win.clearTimeout(partyTimer);
+    partyMask = 0;
     input.releaseAll();
     clearInput(i32);
   }
-  return { buffer, input, get controls() { return controls; }, reload, stop, padPress, padRelease, padReleaseAll, hold, unholdWhenIdle, held: () => holds.size > 0 };
+  return { buffer, input, get controls() { return controls; }, reload, stop, padPress, padRelease, padReleaseAll, hold, unholdWhenIdle, held: () => holds.size > 0, party: !!party };
 }

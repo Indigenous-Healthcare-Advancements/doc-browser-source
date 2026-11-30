@@ -211,6 +211,15 @@ export const SEAT_OPERATOR_TEXT = 'An operator ended your seat.';
 // The lobby's note codes (room-closing.js markSeatEndNote: lower case letters and underscores, at most 24).
 export const SEAT_SLOW_NOTE = 'slow_device';
 export const SEAT_OPERATOR_NOTE = 'operator_end';
+// THE SEAT WHOSE OWN GAME LOST THE NETWORK (DOC Home, 2026-11-27; doc-home spike/NOTES.md 21 and 24): 'network', a
+// seat on its shadow link whose game already shows a network error (its report's net_err). Handed the station it
+// would never race (its station goes stale, it is never entered), so it is not seated and can join again. Seen when
+// the seat's page is held back (a covered or minimized window, a PC saving power on battery) or too slow. No window
+// advice (John R Reeves III, MHA, 2026-11-29, "Drop it there too"): a browser seat's hidden window shows in its title
+// instead (room-seat-handoff.js hiddenSeatTitle), with the lobby's line (SEAT_END_NOTE_TEXT.seat_network).
+export const SEAT_NETWORK_REASON = 'network';
+export const SEAT_NETWORK_TEXT = 'Your game lost the race network while it was getting ready, so you were not seated. Plug the computer in and join again.';
+export const SEAT_NETWORK_NOTE = 'seat_network';
 // THE FIELD FAULT (field rooms, 2026-11-28; docs/field-rooms-plan.md decision 3, John R Reeves III, MHA, option A: "a
 // is okay"). One board runs every computer horse of a field room (mp-room-field.js). If it fails in a race, that race
 // is void for everyone: the room ends each seat entered in it (mp-room.js endSeatByRoom, kind 'field'; markRoomEnd why
@@ -234,12 +243,26 @@ export const SEAT_IDLE_REASON = 'idle';
 // SEAT_END_NOTE_TEXT.idle_seat).
 export const SEAT_IDLE_TEXT = 'Your seat sat out four races in a row, so it was freed for other players. Your horse is unchanged. You will go back to the lobby in a moment and can join again.';
 export const SEAT_IDLE_NOTE = 'idle_seat';
+// THE SEAT WHOSE GAME LOST THE NETWORK (2026-11-29; John R Reeves III, MHA, "Build both"): a seated seat whose own
+// game has shown a network error (its seat report's net_err) for 30 s or more without a break, and whose station the
+// master latched out of the race, is freed at that race's results (manager.mjs netlostStep, config networkSeatEnd;
+// mp-room.js netlostEndSeat, endSeatByRoom kind 'netlost'; markRoomEnd why network_lost): no fault, no race charged,
+// the lease closes server_closed. Its game cannot race until it is back on the network, and nothing else ends such a
+// seat (the hang watchdogs watch the room's own boards; a DOC Home tester sat 4 minutes in NETWORK ERROR). Only a
+// seat page that named this reason in its hello is freed for it (an older page would take it as the closing eject).
+export const SEAT_NETLOST_REASON = 'netlost';
+// Wording approved by John R Reeves III, MHA, 2026-11-29 ("Approve shorter": no window advice), with the lobby's line
+// (doc-arcade lib/roomSeatHandoff SEAT_END_NOTE_TEXT.seat_netlost).
+export const SEAT_NETLOST_TEXT = 'Your game lost its connection to the race and sat out a race, so your seat was freed for other players. Your horse is unchanged. You will go back to the lobby in a moment and can join again.';
+export const SEAT_NETLOST_NOTE = 'seat_netlost';
 // What a seat page does with an eject reason of this kind: { note, text } or null (any other reason).
 export function roomEndOfSeat(reason) {
   if (reason === SEAT_SLOW_REASON) return { note: SEAT_SLOW_NOTE, text: SEAT_SLOW_TEXT };
   if (reason === SEAT_OPERATOR_REASON) return { note: SEAT_OPERATOR_NOTE, text: SEAT_OPERATOR_TEXT };
+  if (reason === SEAT_NETWORK_REASON) return { note: SEAT_NETWORK_NOTE, text: SEAT_NETWORK_TEXT };
   if (reason === SEAT_FIELD_REASON) return { note: SEAT_FIELD_NOTE, text: SEAT_FIELD_TEXT };
   if (reason === SEAT_IDLE_REASON) return { note: SEAT_IDLE_NOTE, text: SEAT_IDLE_TEXT };
+  if (reason === SEAT_NETLOST_REASON) return { note: SEAT_NETLOST_NOTE, text: SEAT_NETLOST_TEXT };
   return null;
 }
 // WHICH SEAT PAGES KNOW A REASON. A seat page from before the field fault takes an eject reason it does not know as
@@ -249,7 +272,7 @@ export function roomEndOfSeat(reason) {
 // room's link worker passes them on cleaned (seatEndReasons), and the room page keeps them with the seat (mp-room.js
 // s.seatEnds). The room sends SEAT_FIELD_REASON only to a seat that named it; any other seat (an older page names
 // none) is told the restart, whose words every seat page has (fieldEndReason). MP_BUILD does not change for this.
-export const SEAT_END_REASONS = Object.freeze([ROOM_RESTART_REASON, SEAT_SLOW_REASON, SEAT_OPERATOR_REASON, SEAT_FIELD_REASON, SEAT_IDLE_REASON]);
+export const SEAT_END_REASONS = Object.freeze([ROOM_RESTART_REASON, SEAT_SLOW_REASON, SEAT_OPERATOR_REASON, SEAT_FIELD_REASON, SEAT_IDLE_REASON, SEAT_NETLOST_REASON]);
 // A hello's list as it came over the link, cleaned: at most SEAT_END_REASONS_MAX names, each as an eject reason goes
 // (here lower case letters and underscores, at most 40), no repeats. Anything else is none.
 export const SEAT_END_REASONS_MAX = 16;
@@ -267,6 +290,10 @@ export function fieldEndReason(ends) {
 // left seated (no other words fit, and an unknown reason would be its closing eject).
 export function idleEndKnown(ends) {
   return Array.isArray(ends) && ends.includes(SEAT_IDLE_REASON);
+}
+// May the room free this seat because its game lost the network? The same rule: only a seat whose hello named it.
+export function netlostEndKnown(ends) {
+  return Array.isArray(ends) && ends.includes(SEAT_NETLOST_REASON);
 }
 // The room waits this long between telling a seat and ending its link, so the words arrive and the seat's own
 // close and saves go first.

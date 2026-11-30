@@ -38,7 +38,7 @@
 import { MB_TOTAL_BYTES, HUB_STATUS, MB } from './lb-lockstep.js';
 import { pickLabGameSet, pageGameSet, editionForLinkTag, labGameSet } from './lab-game-set.js';
 import { peekTicket } from './mp-wire.js';
-import { pageAllowlist } from './mp-lan.js';
+import { pageAllowlist, createLanAllowlist } from './mp-lan.js';
 import { openSignal, createPeerLink } from './mp-rtc.js';
 import { parseAutoLeave, createAutoLeave, seatReportOf, newWatchCounts, countWatch } from './mp-seat-auto.js';
 import { createGameCache, playerGameFiles } from './mp-game-cache.js';
@@ -49,14 +49,14 @@ import { closingFromReply, ejectAfterRace, closingNoticeText, LEAVE_SETTLE_MS, P
 import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, roomEndOfSeat, SEAT_END_REASONS } from './room-closing.js';
 import { REVC_GAME } from './mp-entry-watch.js';
 import { createPublicPolicy } from './mp-public.js';
-import { roomSeatIntake, seatMetas, isReload, handoffIceServers, mainViewIceServers, isRoomSlot, seatWaitCard, horseLabel, serverNow, wayBackWords } from './room-seat-handoff.js';
+import { roomSeatIntake, seatMetas, isReload, handoffIceServers, mainViewIceServers, isRoomSlot, seatWaitCard, horseLabel, serverNow, wayBackWords, homeMainWhepUrl, partyPanel, partyHandoffKey, hiddenSeatTitle } from './room-seat-handoff.js';
 import { createSeatLease, readCheckout } from './seat-lease.js';
 import { seatEdition, releaseEdition } from './core-pin.js';
 import { editionFiles, linkTags } from './edition-b.js';
 import { editionDef } from './editions.js';
 import { openStash } from './room-stash.js';
 import { createSaveQueue, REQUEST_TIMEOUT_MS as SAVE_REQUEST_MS } from './room-save-queue.js';
-import { createRoomSeatInput } from './room-seat-input.js';
+import { createRoomSeatInput, partyFrame } from './room-seat-input.js';
 import { createControlsPanel } from './room-seat-controls.js';
 import { createMainView, mainWhepUrl, mainViewSupported } from './room-main-view.js';
 import { createRoomSeatPad, padLangFor } from './room-seat-pad.js';
@@ -70,6 +70,7 @@ import { createSeatCalls, giveBackRefusedSeat } from './room-seat-net.js';
 import { checkGameFiles, gameRefusalText, gameCheckWanted } from './game-check.js';
 import { createCareLog, createCareOutbox } from './care-recorder.js';
 import { createSeatLog, createRateMeter, createReportSender, createReportSheet, buildSeatReport, capturePicture, seatStats, seatState, deviceFacts, facts as reportFacts, newReportId, reportCopy } from './room-seat-report.js';
+import { createHomeSpeed, homeSlowText } from './room-seat-home-speed.js';
 
 // THE GATE (step 1b). The room seat build runs from the hand-off only; the
 // lab's #ticket=, ?signal= and every other lab param are never read there.
@@ -87,7 +88,13 @@ let stash = null;
 const stashOpen = roomSeat
   ? openStash(globalThis.indexedDB).then((st) => { stash = st; st.sweep().catch(() => {}); return st; }, (err) => { state.stashFault = true; notePageError(`stash not opened (${String(err && err.message ? err.message : err).slice(0, 60)})`); return null; })
   : Promise.resolve(null);
-const intake = roomSeat ? roomSeatIntake({ now: Date.now(), expect: metas.expect, reload: isReload() }) : null;
+// DOC Home's party screen (home mode only): a seat in a party frame takes its buttons from the party page
+// (room-seat-input.js partyFrame) and shows no main screen of its own (the party page shows one for the room); a party
+// panel with a number takes its hand-off from its own key (room-seat-handoff.js partyPanel), so panels never wait on
+// each other.
+const partyOn = roomSeat && partyFrame(window, metas.home);
+const panelNo = partyOn ? partyPanel(window, metas.home) : null;
+const intake = roomSeat ? roomSeatIntake({ now: Date.now(), expect: metas.expect, reload: isReload(), ...(panelNo !== null ? { key: partyHandoffKey(panelNo) } : {}) }) : null;
 const handoff = intake ? intake.handoff : null;
 // A refused entry: the lobby had already reserved the place and opened the lease, so both are given back before the
 // page goes (keepalive, so they outlive the way back; room-seat-net.js giveBackRefusedSeat). An entry this page may
@@ -127,7 +134,7 @@ const filesUiOk = !!(filesUi && filesUi.box && filesUi.status && filesUi.chooser
 let filesTimer = null;
 // (notePageError is defined further down: a start fault is kept here and noted once the page is set up.)
 let seatInputFault = null;
-if (handoff) { try { seatInput = createRoomSeatInput({ win: window }); } catch (err) { seatInputFault = `controls not started (${String(err && err.message ? err.message : err).slice(0, 60)})`; } }
+if (handoff) { try { seatInput = createRoomSeatInput({ win: window, party: partyOn }); } catch (err) { seatInputFault = `controls not started (${String(err && err.message ? err.message : err).slice(0, 60)})`; } }
 // Keys typed in the page's first moments belong to the page before it: the F shortcut waits this long.
 const TYPED_AHEAD_MS = 5000;
 // How long a refusal's own words stay on the page before it goes back.
@@ -314,7 +321,11 @@ if (location.hash) history.replaceState(null, '', location.pathname + location.s
 // each join so a retry never reuses expired relay credentials. The lab: the
 // LAN allowlist, no ICE servers.
 const labAllow = handoff ? null : pageAllowlist(q, location.hostname);
-const allowFor = () => (handoff ? createPublicPolicy({ role: 'seat', signalHosts: [metas.expect.signalHost], iceServers: handoffIceServers(handoff, Date.now()) }) : labAllow);
+// THE HOME SEAT (room-seat-handoff.js): the LAN allowlist its metas name (checked there), never the public policy.
+const homeAllow = handoff && metas.expect && metas.expect.home ? createLanAllowlist(metas.expect.home.lan) : null;
+// ...and its own speed reading (room-seat-home-speed.js; homeSpeedLook below): the home room warns, never removes.
+const homeSpeed = handoff && metas.expect && metas.expect.home ? createHomeSpeed() : null;
+const allowFor = () => (handoff ? homeAllow || createPublicPolicy({ role: 'seat', signalHosts: [metas.expect.signalHost], iceServers: handoffIceServers(handoff, Date.now()) }) : labAllow);
 const signalBase = q.get('signal') || `ws://${location.host}/mp`;
 // The room seat's tag, slot and expiry are the hand-off's (room_ticket_exp
 // is this browser's clock already: CLOCKS); the lab reads them from its
@@ -328,7 +339,15 @@ try { presses = JSON.parse(q.get('presses') || '[]'); } catch { presses = []; }
 
 const state = { phase: 'connecting', refused: null, settings: null, hasCard: false, board: { ready: false, loaded: false, samples: [], watch: [], errors: [], logs: [], counts: newWatchCounts() },
   cardWrites: 0, cardAcks: [], link: null, rtc: null, gone: false, goneReason: null, left: null, mode: roomSeat ? 'room' : 'lab', leaseEnd: null, roomEnd: null };
-window.seat = { state };
+window.seat = { state, party: partyOn ? { panel: panelNo } : null };
+// THE HIDDEN WINDOW (room-seat-handoff.js hiddenSeatTitle): a room seat's title says so while its window is minimized
+// or covered and its board runs; nothing is drawn over the game. Not on the home seat or in a party frame.
+if (roomSeat && handoff && !(metas.expect && metas.expect.home) && !partyOn && typeof document.addEventListener === 'function') {
+  const baseTitle = document.title;
+  const retitle = () => { const t = hiddenSeatTitle({ hidden: document.visibilityState === 'hidden', phase: state.phase, base: baseTitle }); if (document.title !== t) document.title = t; };
+  document.addEventListener('visibilitychange', retitle);
+  setInterval(retitle, 2000); // a phase that changes while hidden (the board starts, the seat leaves)
+}
 // THE CARE EVENTS (care-recorder.js; docs/care-events.md under host/): what the player chose in feeding, training and
 // the reply after a race, as this seat's own board saw it. Kept here (bounded), shown nowhere, for inspection only:
 // window.seat.care(). Every address behind them is unconfirmed in a browser seat (the view says so).
@@ -435,6 +454,8 @@ let chooserAsking = false;
 // not ejected it since). empty: the page took the card out of the reader after the game's own eject, until the
 // member chooses (cardCameOut). outs: ejects seen. inAt: when the card went in.
 const reader = { in: false, inAt: 0, outs: 0, empty: false };
+// DOC Home's party page moves a panel to a window of its own only while its card is out of the reader (between games).
+if (partyOn) window.seat.cardIn = () => !!reader.in;
 // The automatic chooser is on its way (cardCameOut): one at a time.
 let cardOutBusy = false;
 // #169: every leave goes through seatLeave (mp-seat-eject.js createSeatLeave):
@@ -1068,7 +1089,7 @@ function maybeStart() {
     switch (m.type) {
       case 'ready': st.ready = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } link.postMessage({ type: 'start' }); state.phase = 'linking'; break;
       case 'loaded': st.loaded = true; break;
-      case 'sample': st.samples.push({ f: m.f, status: m.status }); if (st.samples.length > 2000) st.samples.shift(); if (state.phase === 'linking' && parseInt(m.status.comm2 || '0', 16) >> 8 === settings.seats) { state.phase = 'seated'; if (!state.warm) stationMine = true; board.postMessage({ type: 'card-base' }); } break;
+      case 'sample': if (homeSpeed) homeSpeedLook(m.f); st.samples.push({ f: m.f, status: m.status }); if (st.samples.length > 2000) st.samples.shift(); if (state.phase === 'linking' && parseInt(m.status.comm2 || '0', 16) >> 8 === settings.seats) { state.phase = 'seated'; if (!state.warm) stationMine = true; board.postMessage({ type: 'card-base' }); } break;
       case 'watch':
         st.watch.push(...m.changes);
         for (const w of m.changes) countWatch(st.counts, w);
@@ -1300,6 +1321,20 @@ function showClosingNotice(c) {
   const text = BACK.say(closingNoticeText(c));
   noticeEl.textContent = text;
   noticeEl.hidden = !text;
+}
+// THE HOME SEAT's own speed (room-seat-home-speed.js), at each board sample while seated: slow, the notice says so
+// and what to do (the home room keeps the seat: mp-seat-speed.js warn only); back at speed, the notice goes. A
+// closing notice always has the line (it is put back at the next sample once that notice has gone).
+let homeSlowShown = false;
+function homeSpeedLook(f) {
+  if (!homeSpeed || !noticeEl || state.roomEnd) return;
+  if (state.phase !== 'seated') { homeSpeed.reset(); return; }
+  homeSpeed.note(f, performance.now());
+  const v = homeSpeed.verdict();
+  state.homeSpeed = { pct: v.pct, slow: v.slow };
+  if (state.leaseClosing) return;
+  if (v.slow) { noticeEl.textContent = homeSlowText(v.pct); noticeEl.hidden = false; homeSlowShown = true; }
+  else if (homeSlowShown) { noticeEl.textContent = ''; noticeEl.hidden = true; homeSlowShown = false; }
 }
 // LAB ONLY: the same, by hand (no lease client in the lab). The room seat
 // has no such hook: its replies come from its own lease client only.
@@ -2313,8 +2348,10 @@ function fitMain() {
   stage.style.setProperty('--mw', `${Math.floor(mw)}px`);
   stage.style.setProperty('--sw', `${Math.floor(sw)}px`);
 }
-if (roomSeat && mainVideo && stage && handoff && metas.expect && mainViewSupported()) {
-  const whep = mainWhepUrl(metas.expect.signalHost, handoff.room_tag);
+if (roomSeat && mainVideo && stage && handoff && metas.expect && mainViewSupported() && !partyOn) {
+  // THE HOME SEAT (room-seat-handoff.js homeMainWhepUrl): DOC Home's lobby fronts the room media server on this page's
+  // own loopback origin; every other seat reads it from its signal host, as before.
+  const whep = metas.expect.home ? homeMainWhepUrl(location.origin, handoff.room_tag) : mainWhepUrl(metas.expect.signalHost, handoff.room_tag);
   if (whep) {
     try {
       // The main cabinet's sound comes with the picture and is played by the page's sound (room-seat-audio.js: its own

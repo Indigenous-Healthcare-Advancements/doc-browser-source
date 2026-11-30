@@ -49,8 +49,8 @@ export async function memberHash(subtle, memberId) {
   return s;
 }
 
-// The editions each release's stash entry may name.
-const RELEASE_EDITIONS = Object.freeze({ revc: Object.freeze(['A', 'B']), doc99: Object.freeze(['J99']) });
+// The editions each release's stash entry may name (revcb: Rev C Rebalanced, which only the home seat runs).
+const RELEASE_EDITIONS = Object.freeze({ revc: Object.freeze(['A', 'B']), doc99: Object.freeze(['J99']), revcb: Object.freeze(['B']) });
 
 /**
  * An entry, checked and copied (only its own fields), or null. `now` bounds

@@ -33,7 +33,7 @@ export function small(v) {
 
 // The board worker's built-in watch names (lb-board-worker.js WATCH, net_err,
 // wd_max); keep in step with it. Entry watch names come from mp-entry-watch.js.
-export const BASE_WATCH_NAMES = ['scene', 'state', 'role', 'race_on', 'recv_state', 'phase', 'done_mask', 'rec_104', 'station', 'net_err', 'wd_max'];
+export const BASE_WATCH_NAMES = ['scene', 'state', 'role', 'race_on', 'recv_state', 'phase', 'done_mask', 'rec_104', 'quiz_c44', 'station', 'net_err', 'wd_max'];
 
 // Validates a lab config; throws on anything outside the rules. names: the
 // watched word names a { name, value } trigger may use (null: not checked).
