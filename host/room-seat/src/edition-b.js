@@ -1,5 +1,10 @@
-// edition-b.js: Edition B ("Rev C Rebalanced", doc-ops D-072) built in the
-// player's browser from the player's own stock Rev C game file.
+// edition-b.js: the built Rev C editions, built in the player's browser from
+// the player's own stock Rev C game file: Edition B ("Rev C Rebalanced",
+// doc-ops D-072, release revcb) and Edition B73 (the final D-073 recipe,
+// release revcb2, doc-ops #1456). Each builds its own recipe (specFor),
+// bound to its registry row by manifest id (editions.js). B's recipe is
+// built in; a room edition's recipe is registered by a room-only module
+// (edition-b73.js), so the stable game's pages never load it.
 // Copyright (C) 2026 John R Reeves III
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
@@ -7,9 +12,9 @@
 // research/engine-bible/browser/editionb/ts/src/editionPatch.ts,
 // parseEditionSpec and patchedImage), with its own small zip reader and
 // writer so the page needs no library:
-// - The spec (edition-b-spec.js) carries no ROM bytes. Each edit is a new
-//   word written by IHA or a copy of a word from the player's own SOURCE
-//   image (never from the partly patched one).
+// - The specs (edition-b-spec.js; edition-b73-spec.js, room only) carry no ROM bytes.
+//   Each edit is a new word written by IHA or a copy of a word from the
+//   player's own SOURCE image (never from the partly patched one).
 // - The source program image is checked by size, CRC32 and SHA-256 before
 //   any edit, and the result by SHA-256 after (the reviewed output pin), so
 //   a wrong file or a wrong spec can never give an image.
@@ -22,7 +27,9 @@
 //
 // Editions never mix (D-059, D-062): the link carries the edition tag and a
 // session tag made from the hash of the locally built image (join hash), so
-// boards running different images never share a link.
+// boards running different images never share a link. B and B73 share the
+// edition tag 2; their session tags differ because their images do (each
+// build is checked against its own recipe's output pin).
 
 import { EDITION_B_SPEC_JSON } from './edition-b-spec.js';
 import { EDITION_REGISTRY, editionDef, isBuildable } from './editions.js';
@@ -31,9 +38,15 @@ import { EDITION_REGISTRY, editionDef, isBuildable } from './editions.js';
 // internal ids stay 'A', 'B', and so on.
 export const EDITION_NAMES = Object.freeze(Object.fromEntries(EDITION_REGISTRY.map((e) => [e.id, e.name])));
 // The LinkBus edition tag (linkbus/linkbus.h enum Edition) of each edition
-// this build can run: 1 = A, 2 = B. Reserved tags of editions not yet
-// buildable are left out, so no page builds link tags the core refuses.
+// this build can run, from the registry: 1 = A, 2 = B and B73. Reserved tags
+// of editions not yet buildable are left out, so no page builds link tags the
+// core refuses.
 export const LINK_EDITION = Object.freeze(Object.fromEntries(EDITION_REGISTRY.filter((e) => e.buildable).map((e) => [e.id, e.linkTag])));
+// Each built edition's recipe text, by registry id. B's is built in (the stable game runs B). A room edition's is
+// registered by a room-only module (registerRecipe; edition-b73.js registers B73's), never imported here, so a page
+// that does not import that module never loads the recipe and cannot build that edition (specFor refuses it).
+const BUILT_IN = 'B';
+const SPEC_JSON = new Map([[BUILT_IN, EDITION_B_SPEC_JSON]]);
 
 export class EditionSpecError extends Error {}
 export class EditionImageError extends Error {}
@@ -68,7 +81,11 @@ const MEMBER = /^[A-Za-z0-9._-]+$/;
 const isRecord = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 function fail(message) { throw new EditionSpecError(message); }
 
-/** Validate an untrusted spec object. Unknown keys are refused, so a private spec (with stock words) never loads. */
+/**
+ * Validate an untrusted spec object. Unknown keys are refused, so a private spec (with stock words) never loads.
+ * "edition" is the recipe FAMILY, "B" for every recipe built from the stock Rev C set (B's and B73's alike); which
+ * registry edition a recipe belongs to is its manifest id (specFor).
+ */
 export function parseEditionSpec(value) {
   if (!isRecord(value)) fail('edition spec must be an object');
   for (const key of Object.keys(value)) if (!TOP_KEYS.has(key)) fail(`edition spec key ${key} is not allowed`);
@@ -125,11 +142,76 @@ export function parseEditionSpec(value) {
   });
 }
 
-/** The spec this page ships, parsed and checked once. */
-let shipped = null;
+const parsedSpecs = new Map();
+// Parse a recipe text for a registry row and bind it: its manifest must be the one the row names.
+function bindRecipe(def, json) {
+  let raw;
+  try { raw = JSON.parse(json); } catch { fail(`the recipe for edition ${def.id} is not JSON`); }
+  const spec = parseEditionSpec(raw);
+  if (spec.manifest !== def.manifest) fail(`the recipe for edition ${def.id} is ${spec.manifest}, not ${def.manifest}`);
+  return spec;
+}
+
+/**
+ * Register a room edition's recipe TEXT (edition-b73.js does, for B73; a seat's board worker does from its init
+ * message, game-check.js takeBoardRecipe). The row must be a built edition and the recipe a string. Nothing is parsed
+ * here: the text is bound on its first use (specFor), so a bad recipe text can only stop the edition it is for, never
+ * a page or a daemon that merely imports the module (revc and revcb seats, every room page, the room server). The
+ * same text again is a no-op; another text for an edition that has one (B's built-in recipe included) is refused.
+ * Throws EditionSpecError.
+ */
+export function registerRecipe(edition, json) {
+  const def = editionDef(edition);
+  if (!def || def.build !== 'edition-b') fail(`edition ${String(edition).slice(0, 8)} builds nothing`);
+  if (typeof json !== 'string') fail('a recipe is JSON text');
+  const had = SPEC_JSON.get(def.id);
+  if (had !== undefined) {
+    if (had !== json) fail(`edition ${def.id} already has another recipe`);
+    return;
+  }
+  SPEC_JSON.set(def.id, json);
+}
+
+/**
+ * A registered room edition's recipe, for a worker this page starts ({ edition, json }), or null: B (built in, every
+ * worker has it), a stock edition, or a room edition this page did not register. lb-board-worker.js registers it.
+ */
+export function roomRecipe(edition) {
+  const def = editionDef(edition);
+  if (!def || def.id === BUILT_IN || !SPEC_JSON.has(def.id)) return null;
+  return Object.freeze({ edition: def.id, json: SPEC_JSON.get(def.id) });
+}
+
+/**
+ * The recipe a built edition builds, parsed and checked on first use, once per edition: B's (edition-b-spec.js,
+ * FIXROM-REVC, built in) or B73's (edition-b73-spec.js, FIXROM-REVC-D073, once a room-only module registered it).
+ * Throws EditionSpecError for an edition with no recipe on this page (B73 before registration: fail closed), for a
+ * text that is not a stripped spec, and for a recipe whose manifest is not the one its registry row names, so one
+ * edition can never build another's image. A registered text that fails here is dropped: the edition has no recipe
+ * again (fail closed), and a later registration may give one. B's built-in recipe is never dropped.
+ * Binding checks the text's shape and manifest only. The output pin is a field of the text itself, so a well-formed
+ * text with the right manifest and other edits binds too: the pin that counts is the one in the text the PAGE
+ * registered, which its own builds are checked against (patchedImage).
+ */
+export function specFor(edition) {
+  const def = editionDef(edition);
+  if (!def || def.build !== 'edition-b' || !SPEC_JSON.has(def.id)) {
+    fail(`no recipe for edition ${String(edition).slice(0, 8)} on this page`);
+  }
+  if (!parsedSpecs.has(def.id)) {
+    let spec;
+    try { spec = bindRecipe(def, SPEC_JSON.get(def.id)); } catch (err) {
+      if (def.id !== BUILT_IN) SPEC_JSON.delete(def.id);
+      throw err;
+    }
+    parsedSpecs.set(def.id, spec);
+  }
+  return parsedSpecs.get(def.id);
+}
+
+/** Edition B's recipe (the default before B73 had its own; specFor('B')). */
 export function shippedSpec() {
-  if (!shipped) shipped = parseEditionSpec(JSON.parse(EDITION_B_SPEC_JSON));
-  return shipped;
+  return specFor('B');
 }
 
 let crcTable = null;
@@ -359,8 +441,9 @@ export async function editionZip(spec, zip, subtle = defaultSubtle()) {
 
 /**
  * The game files for one edition, read once: [[name, Uint8Array]] in setup order, the game file's name, and the
- * join hash (the SHA-256 of the game file the boards will run). A: the stored files as they are. B: the game file
- * is rebuilt in memory by editionZip; any mismatch throws EditionImageError and nothing runs.
+ * join hash (the SHA-256 of the game file the boards will run). A: the stored files as they are. B and B73: the game
+ * file is rebuilt in memory by editionZip from that edition's own recipe (specFor; `spec` overrides it, tests only);
+ * any mismatch throws EditionImageError and nothing runs.
  * read(name) returns the stored file's bytes (rom-store.js read).
  */
 export async function editionFiles({ edition, setup, read, spec = null, subtle = defaultSubtle() }) {
@@ -373,7 +456,7 @@ export async function editionFiles({ edition, setup, read, spec = null, subtle =
   for (const f of setup.files) {
     let bytes = await read(f.name);
     if (rebuilt && f.role === 'game') {
-      bytes = await editionZip(spec || shippedSpec(), bytes, subtle);
+      bytes = await editionZip(spec || specFor(edition), bytes, subtle);
       joinHash = await sha256Hex(bytes, subtle);
     }
     files.push([f.name, bytes]);
@@ -385,7 +468,8 @@ const SESSION_BASE = 0x4c425332; // "LBS2", the lab's fixed tag (lb-cabinet.js S
 
 /**
  * The link tags for a game: the LinkBus edition tag and a session tag made from the join hash, so boards that run
- * a different image (the other edition, or a changed file) never share a link (D-062 item 5).
+ * a different image (the other edition, or a changed file) never share a link (D-062 item 5). B and B73 give the
+ * same edition tag (2) and different session tags (their images differ).
  */
 export function linkTags(edition, joinHash) {
   const code = LINK_EDITION[edition];
@@ -403,8 +487,29 @@ export function joinProblem(local, remote) {
   return null;
 }
 
+/**
+ * Would a seat that built `local` ({ edition, sessionTag }: its registry id and the session tag of the image it
+ * built, linkTags) share the link of a room whose welcome is `welcome` ({ edition: link tag, sessionTag })? null =
+ * it may, else 'edition' (another link tag) or 'image' (another built image: B and B73 share tag 2, so this is what
+ * keeps them apart). mp-seat.js maybeStart.
+ */
+export function welcomeProblem(local, welcome) {
+  if (!local || !welcome || !LINK_EDITION[local.edition]) return 'edition';
+  if (LINK_EDITION[local.edition] !== welcome.edition) return 'edition';
+  if (!Number.isInteger(local.sessionTag) || local.sessionTag !== welcome.sessionTag) return 'image';
+  return null;
+}
+
+// Edition B's words. Edition B73's are the same with its own name (editionMessages).
 export const EDITION_MESSAGES = Object.freeze({
   build: 'Building Rev C Rebalanced from your game files on this device.',
   browser: 'This browser can\'t build Rev C Rebalanced. Use a current version of Chrome (or Edge) and try again. Your horse and your game files are fine.',
   refused: 'Your game files on this device are not the stock Rev C set, so Rev C Rebalanced cannot be built from them. Editions never mix. Go back to your stable and set up the stock Rev C files.',
 });
+
+/** The player messages for a built edition: EDITION_MESSAGES for B (and anything else), its own name for B73. */
+export function editionMessages(edition) {
+  const d = editionDef(edition);
+  if (!d || d.build !== 'edition-b' || d.id === 'B') return EDITION_MESSAGES;
+  return Object.freeze(Object.fromEntries(Object.entries(EDITION_MESSAGES).map(([k, t]) => [k, t.split(EDITION_NAMES.B).join(d.name)])));
+}

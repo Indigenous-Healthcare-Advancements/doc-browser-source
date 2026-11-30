@@ -12,6 +12,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { EDITION_REGISTRY, editionDef } from './editions.js';
+import { linkTagEdition } from './core-pin.js';
 
 /** The registry row's lab game set: { edition, game, release, linkTag, build }, or null. */
 export function labGameSet(edition) {
@@ -67,9 +68,13 @@ export function pageGameSet(names, edition = null) {
   return labGameSet(found[0]);
 }
 
-/** The registry id of a link tag (the seat ticket's edition), or null. */
-export function editionForLinkTag(tag) {
-  const d = Number.isInteger(tag) ? EDITION_REGISTRY.find((e) => e.linkTag === tag) : null;
+/**
+ * The registry id of a link tag (the seat ticket's edition), or null. release: the room release the seat was handed
+ * (or the lab seat's ?release=), since one tag can name two editions: tag 2 is B for revcb and B73 for revcb2
+ * (core-pin.js linkTagEdition). With no release, the first edition with the tag (tag 2: B).
+ */
+export function editionForLinkTag(tag, release = null) {
+  const d = linkTagEdition(tag, release);
   return d ? d.id : null;
 }
 

@@ -20,17 +20,19 @@
 // WHAT IS COMPARED: the member's real size and the SHA-256 of its inflated
 // contents; a pin row without a SHA-256 falls back to size and the CRC32 of
 // the contents (weak: a CRC32 can be forged).
-// Rev C Rebalanced: the page checks the files it was GIVEN as the stock Rev C
-// set (built: false); the board worker checks the zip it is HANDED, whose
-// program member must be the recipe's reviewed image (built: true,
-// edition-b-spec.js output_sha256) and every other member stock.
+// Rev C Rebalanced (B and B73): the page checks the files it was GIVEN as the
+// stock Rev C set (built: false); the board worker checks the zip it is
+// HANDED, whose program member must match the output pin of the recipe the
+// worker holds (built: true, edition-b.js specFor output_sha256): B's built-in
+// edition-b-spec.js, and for B73 the text the seat's init message carried
+// (takeBoardRecipe). The reviewed B73 pin is enforced where the pages build.
 //
 // This stops accidental and casual modified files. It is not protection
 // against a player who changes this page (see the doc). No network code.
 
 import { GAME_PIN_JSON } from './game-pin.js';
 import { editionDef, filesEditionOf } from './editions.js';
-import { readZip, memberBytes, crc32, sha256Hex, shippedSpec, EditionBrowserError } from './edition-b.js';
+import { readZip, memberBytes, crc32, sha256Hex, specFor, registerRecipe, EditionBrowserError } from './edition-b.js';
 
 const HEX8 = /^[0-9A-F]{8}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -119,7 +121,7 @@ async function holds(entry, want, subtle) {
 
 /**
  * Check the files a seat was given, or a board is handed, against the pin.
- *   edition: the registry id the seat runs ('A', 'B', 'J99', ...).
+ *   edition: the registry id the seat runs ('A', 'B', 'B73', 'J99', ...).
  *   files: [[name, ArrayBuffer | Uint8Array], ...] (the game zip and the BIOS zip, any order, names in any case).
  *   built: false = the files as the player brought them (stock, also for Rev C Rebalanced); true = the files the
  *     board runs (for Rev C Rebalanced the program member must be the recipe's reviewed image).
@@ -145,9 +147,10 @@ export async function checkGameFiles({ edition, files, built = false, pin = ship
       try { zips[which] = readZip(u8); } catch { return bad(which, 'unreadable'); }
     }
     const weak = [];
-    // Rev C Rebalanced as the board runs it: the program member is the recipe's image (found by the core by name,
-    // or by the stock CRC32 if a second copy were left in: such a copy must be the built image too, or it is refused).
-    const s = built && p.rebuilt ? (spec || shippedSpec()) : null;
+    // Rev C Rebalanced as the board runs it: the program member is the image of this edition's own recipe (B's or
+    // B73's, specFor), found by the core by name, or by the stock CRC32 if a second copy were left in: such a copy
+    // must be the built image too, or it is refused. A B73 image handed to a B board (or the reverse) is 'changed'.
+    const s = built && p.rebuilt ? (spec || specFor(p.edition)) : null;
     for (const row of p.members) {
       const want = s && row.name === s.member.toLowerCase() ? { size: s.source_size, sha256: s.output_sha256, crc: row.crc } : row;
       const cands = zips.game.filter((e) => isCandidate(e, row));
@@ -209,4 +212,22 @@ export function boardCheckEdition(msg) {
   if (msg && msg.corePin && typeof msg.corePin.edition === 'string') return msg.corePin.edition;
   if (msg && msg.gamePin && typeof msg.gamePin.edition === 'string') return msg.gamePin.edition;
   return null;
+}
+
+/**
+ * A BOARD's room edition recipe (B73), from its init message (mp-seat.js roomRecipe), into this worker's registry
+ * (edition-b.js registerRecipe), before checkGameFiles. Never throws: a recipe it cannot take leaves none, and the
+ * check then refuses the board ('unreadable').
+ * WHAT THIS CHECKS, AND WHAT IT CANNOT: binding (specFor, at the check) refuses a text that is not a stripped spec or
+ * whose manifest is not the row's. It cannot check the text's output pin, which is a field of that same text: a
+ * well-formed text with the right manifest, other edits and its own pin IS accepted here. The real pin is enforced
+ * where the pages build: the seat's and the room's builds are checked against the recipe each page registered itself
+ * (edition-b73.js; patchedImage), the seat joins only on the room's session tag (edition-b.js welcomeProblem), and the
+ * room server keys battery memory on its own registration (release-image.mjs). So a wrong text in the worker alone
+ * refuses the seat: the image the seat built is not that text's image ('changed'). Forging the text and the image
+ * both needs a changed page, outside this check's trust model (the header).
+ */
+export function takeBoardRecipe(msg) {
+  if (!msg || !msg.recipe) return;
+  try { registerRecipe(msg.recipe.edition, msg.recipe.json); } catch { /* no recipe: the check refuses */ }
 }

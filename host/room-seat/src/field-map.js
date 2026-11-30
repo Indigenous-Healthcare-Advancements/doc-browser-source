@@ -23,7 +23,10 @@
 //   SLOT    the slot payload bytes; PER_SLOT records of 240 bytes after 96
 //   STOCK   the stock count table
 // Any other edition or seat count has no map: fieldMapFor gives null and a
-// room refuses field mode (config.mjs, mp-room.js) and runs stock.
+// room refuses field mode (config.mjs, mp-room.js) and runs stock. That
+// includes B73 (release revcb2, the final D-073 recipe, doc-ops #1456): it
+// shares B's link tag 2, but the proof above was made on the three-fix B
+// image, so B73 has no map until its own lab proof.
 
 export const RUNNERS = 12;
 export const REC_BYTES = 240;
@@ -39,6 +42,8 @@ const REV_C = Object.freeze({
 // By link tag (editions.js linkTag): 1 Rev C, 2 Rev C Rebalanced (the same RAM layout, proved at eight seats; four
 // seats on Rebalanced is mapped on the same reasoning and must pass its lab proof before a room uses it).
 const BY_TAG = new Map([[1, REV_C], [2, REV_C]]);
+// The editions each tag's map was proved on. A tag can name two editions (2: B and B73), and only these have a map.
+const PROVED_ON = new Map([[1, Object.freeze(['A'])], [2, Object.freeze(['B'])]]);
 
 // THE FIELD TABLE: one Int32 SharedArrayBuffer of 2 n words shared by the cabinet (lb-cabinet.js), the field board's
 // worker (lb-field-board.js) and the hub (lb-hub-worker.js runNet), n the ring's node count:
@@ -49,8 +54,13 @@ export const fieldTableBytes = (n) => 8 * n;
 export const FED_WORD = (k) => k;
 export const OVER_WORD = (n, j) => n + j;
 
-/** The field map for a link tag and a seat count, or null when that edition or seat count has none. */
-export function fieldMapFor(linkTag, seats) {
+/**
+ * The field map for a link tag, a seat count and the room's edition (registry id, REQUIRED), or null when that
+ * edition or seat count has none. The edition must be one the tag's map was proved on (PROVED_ON): B73 gets null
+ * although its tag is B's, and so does a call that leaves the edition out (fail closed for a shared tag).
+ */
+export function fieldMapFor(linkTag, seats, edition) {
+  if (!(PROVED_ON.get(linkTag) || []).includes(edition)) return null;
   const ed = BY_TAG.get(linkTag);
   const g = ed ? ed[seats] : null;
   if (!g) return null;
