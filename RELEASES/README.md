@@ -81,3 +81,9 @@ before the page is served.
   the page, 57 modules (one new: the home seat's speed reading) and the room seat
   core, unchanged since `web-2026.11.28-1`, all matching the tag. `/pilot` is
   unchanged since `web-2026.11.26-1` and is not recorded again.
+- `web-2026.11.30-1`: recorded 2026-11-30 before the production deploy, from the
+  files the lobby will serve (doc-web ba6211c: DOC Home's controller per window).
+  167 source files. `/room-seat`: the page, 58 modules (one new: the home seat's
+  controller choice) and the room seat core, unchanged since `web-2026.11.28-1`,
+  all matching the tag. `/pilot` is unchanged since `web-2026.11.26-1` and is not
+  recorded again.
