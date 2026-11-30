@@ -75,3 +75,9 @@ before the page is served.
   field board and its address map) and the room seat core, unchanged since
   `web-2026.11.28-1`, all matching the tag. `/pilot` is unchanged since
   `web-2026.11.26-1` and is not recorded again.
+- `web-2026.11.29-2`: recorded 2026-11-29 before the production deploy, from the
+  files the lobby will serve (doc-web a1a0e8a: DOC Home's home mode, the seat whose
+  game lost the network, the hidden window title). 164 source files. `/room-seat`:
+  the page, 57 modules (one new: the home seat's speed reading) and the room seat
+  core, unchanged since `web-2026.11.28-1`, all matching the tag. `/pilot` is
+  unchanged since `web-2026.11.26-1` and is not recorded again.

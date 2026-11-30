@@ -13,6 +13,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import { LEASE_API } from './seat-lease.js';
+// isSeatRoomServerUrl: https, or the home seat's loopback form (room-seat-handoff.js THE HOME SEAT), which a hand-off
+// can only carry when the page's home metas allowed it.
+import { isSeatRoomServerUrl } from './room-seat-handoff.js';
 
 export const CALL_TIMEOUT_MS = 15000;
 export const LOBBY_ACTIONS = Object.freeze(['horses', 'swap']);
@@ -46,7 +49,7 @@ export function createSeatCalls({
   setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t),
   timeoutMs = CALL_TIMEOUT_MS,
 } = {}) {
-  if (!handoff || typeof handoff.room_token !== 'string' || typeof handoff.room_server_url !== 'string' || !handoff.room_server_url.startsWith('https://') || typeof handoff.reservation !== 'string') throw new Error('no room seat hand-off');
+  if (!handoff || typeof handoff.room_token !== 'string' || !isSeatRoomServerUrl(handoff.room_server_url) || typeof handoff.reservation !== 'string') throw new Error('no room seat hand-off');
   if (typeof fetchImpl !== 'function') throw new Error('fetch is not available');
   const base = handoff.room_server_url.replace(/\/+$/, '');
   const post = poster({ fetchImpl, setTimer, clearTimer, timeoutMs });
@@ -83,7 +86,7 @@ export function giveBackRefusedSeat(g, {
   setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t),
   timeoutMs = CALL_TIMEOUT_MS,
 } = {}) {
-  if (!g || typeof fetchImpl !== 'function' || typeof g.roomServerUrl !== 'string' || !g.roomServerUrl.startsWith('https://') || typeof g.reservation !== 'string') return Promise.resolve([]);
+  if (!g || typeof fetchImpl !== 'function' || !isSeatRoomServerUrl(g.roomServerUrl) || typeof g.reservation !== 'string') return Promise.resolve([]);
   const post = poster({ fetchImpl, setTimer, clearTimer, timeoutMs });
   const jobs = [post(`${g.roomServerUrl.replace(/\/+$/, '')}/leave`, { reservation: g.reservation }, { keepalive: true, headers: { 'content-type': 'text/plain;charset=UTF-8' }, mode: 'cors', credentials: 'omit' })];
   if (typeof g.roomToken === 'string' && typeof g.leaseId === 'string') {

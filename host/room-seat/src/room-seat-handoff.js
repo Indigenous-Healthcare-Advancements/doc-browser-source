@@ -37,6 +37,40 @@
 // /rooms/.
 
 import { isHostName } from './mp-public.js';
+import { createLanAllowlist } from './mp-lan.js';
+
+/**
+ * THE HOME SEAT (DOC Home, the local edition: the repository doc-home). Its local lobby serves this page from
+ * loopback with the meta doc-room-network = "home", and its room server, signalling and lobby all run on the same PC.
+ * Only then a hand-off may name
+ *   room_server_url  http://127.0.0.1:<port>/rooms/api           (the control API on loopback)
+ *   signal_url       ws://127.0.0.1:<port>/mp?role=seat&room=<tag>&slot=<slot>   (the supervisor's LAN listener,
+ *                    the lab path's form)
+ * each checked against the page's metas (doc-room-server-url, doc-room-signal-url) exactly as the public form is
+ * checked against its own, and the seat links under the LAN allowlist (doc-room-lan, default 127.0.0.0/8; loopback
+ * and the private ranges only, mp-lan.js), never the public policy. A page that is not on loopback, or has no such
+ * meta, is exactly as before: the public form only.
+ */
+export const HOME_NETWORK = 'home';
+const LOOPBACK_PAGE = /^(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost)$/;
+const HOME_ROOM_SERVER = /^http:\/\/127\.0\.0\.1:\d{4,5}\/rooms\/api$/;
+const HOME_SIGNAL_BASE = /^ws:\/\/127\.0\.0\.1:\d{4,5}\/mp$/;
+export const isHomeRoomServerUrl = (u) => typeof u === 'string' && HOME_ROOM_SERVER.test(u);
+/** A room server URL the seat may call: https (every room), or the home form on loopback (the home seat only). */
+export const isSeatRoomServerUrl = (u) => typeof u === 'string' && (u.startsWith('https://') || isHomeRoomServerUrl(u));
+/** The home seat's signalling URL for a room tag and slot, from the page's doc-room-signal-url meta. */
+export const homeSignalUrl = (base, tag, slot) => `${base}?role=seat&room=${encodeURIComponent(tag)}&slot=${encodeURIComponent(String(slot))}`;
+/**
+ * The home seat's main screen (room-main-view.js plays it): DOC Home's lobby fronts the room media server at
+ * /rooms/media on its own loopback origin, the page's own origin, so the address is that origin and the room's own
+ * path, as the public form (mainWhepUrl) is the signal host's. null for any origin that is not http on loopback with a
+ * port, or a tag that is not the room's 8 hex.
+ */
+const HOME_PAGE_ORIGIN = /^http:\/\/127\.0\.0\.1:\d{4,5}$/;
+export function homeMainWhepUrl(origin, tag) {
+  if (typeof origin !== 'string' || !HOME_PAGE_ORIGIN.test(origin) || !/^[0-9a-f]{8}$/.test(String(tag))) return null;
+  return `${origin}/rooms/media/room-${tag}/whep`;
+}
 
 export const ROOM_SEAT_HANDOFF_KEY = 'doc.roomSeat';
 export const ROOM_SEAT_HANDOFF_VERSION = 1;
@@ -55,6 +89,39 @@ export function wayBackWords(path) {
   const say = (t) => (place === 'the rooms' || typeof t !== 'string' ? t : t.replace(/\b([Gg]o(?:ing)? back to) the rooms\b(?! page)/g, `$1 ${place}`));
   return Object.freeze({ place, going: `Going back to ${place}.`, link: `Back to ${place}`, say });
 }
+/**
+ * THE PARTY PANEL'S OWN KEY (DOC Home Phase 2 step 2; the home seat only). DOC Home's party page holds several seat
+ * pages as same-origin frames, all sharing the party tab's sessionStorage, so one key would make each panel wait for
+ * the one before it to take its entry. A panel opened as /room-seat?party=1&panel=<n> (n from 0 to MAX_ROOM_SLOT - 1)
+ * takes its entry from its own key, ROOM_SEAT_HANDOFF_KEY + "." + n, under exactly the same rules (taken once,
+ * removed in the same step, refused as any entry is). Only in home mode and only in a frame whose parent is this
+ * page's own origin (partyPanel); every other seat, the normal home seat included, takes the one key as before.
+ */
+export const isPartyPanel = (n) => Number.isSafeInteger(n) && n >= 0 && n < MAX_ROOM_SLOT;
+/** The hand-off key of party panel n, or null for anything that is not a panel number. */
+export const partyHandoffKey = (n) => (isPartyPanel(n) ? `${ROOM_SEAT_HANDOFF_KEY}.${n}` : null);
+const PARTY_PANEL_KEY = /^doc\.roomSeat\.[0-7]$/;
+/**
+ * This page's party panel number, or null: home mode (home, from seatMetas), a frame whose parent is this page's own
+ * origin (or a window of its own whose opener is: a panel popped out of the party page), and the query party=1 with panel=<one digit, 0 to MAX_ROOM_SLOT - 1>. A party frame with no panel (the
+ * step 1 spike's /room-seat?party=1) is null here: it takes the one key.
+ */
+export function partyPanel(win, home) {
+  if (!home || !win) return null;
+  try {
+    // A frame whose parent is this origin, or a window of its own (a popped-out panel) whose opener is.
+    const framed = !!win.parent && win.parent !== win;
+    const owner = framed ? win.parent : win.opener;
+    if (!owner || owner === win || owner.location.origin !== win.location.origin) return null;
+    const q = new URLSearchParams(win.location.search);
+    if (q.get('party') !== '1') return null;
+    const p = q.get('panel');
+    if (typeof p !== 'string' || !/^[0-9]$/.test(p)) return null;
+    const n = Number(p);
+    return isPartyPanel(n) ? n : null;
+  } catch { return null; }
+}
+
 /** The lease length (doc-arcade lib/roomCabinet ROOM_LEASE_S): an entry older than this is useless. */
 export const HANDOFF_MAX_AGE_MS = 120_000;
 export const ROOM_SEAT_REPLACE_KEY = 'doc.roomSeatReplace';
@@ -113,6 +180,7 @@ export function validRoomSeatHandoff(h, now = Date.now(), expect) {
   if (!str('room_token') || !TOKENISH.test(x.room_token)) return false;
   if (!str('room_ticket') || !TOKENISH.test(x.room_ticket)) return false;
   if (!str('lease_id') || !UUID.test(x.lease_id) || !str('horse_id') || !UUID.test(x.horse_id)) return false;
+  const home = !!(expect && expect.home);
   // The room releases a seat can be handed: Rev C, DOC '99 and Rev C Rebalanced (revcb, edition B, built in page
   // memory from the stock Rev C files; core-pin.js releaseEdition and seatEdition). Rev D and DOC 2000 wait for a core.
   if (x.release !== 'doc99' && x.release !== 'revc' && x.release !== 'revcb') return false;
@@ -122,12 +190,15 @@ export function validRoomSeatHandoff(h, now = Date.now(), expect) {
   if (!str('room')|| !str('room_tag') || !HEX_TAG.test(x.room_tag) || !str('reservation')) return false;
   if (!isRoomSlot(x.slot)) return false;
   if (!(typeof x.heartbeat_s === 'number' && x.heartbeat_s >= 5 && x.heartbeat_s <= 60)) return false;
-  if (!str('signal_url') || !x.signal_url.startsWith('wss://')) return false;
-  if (!str('room_server_url') || !x.room_server_url.startsWith('https://')) return false;
+  // The home seat (above): its own two loopback forms, and only with the home metas.
+  if (!str('signal_url') || !x.signal_url.startsWith(home ? 'ws://127.0.0.1:' : 'wss://')) return false;
+  if (!str('room_server_url') || !(home ? isHomeRoomServerUrl(x.room_server_url) : x.room_server_url.startsWith('https://'))) return false;
   if (expect) {
     if (x.room_server_url !== expect.roomServerUrl) return false;
+    if (home) {
+      if (x.signal_url !== homeSignalUrl(expect.home.signalBase, x.room_tag, x.slot)) return false;
     // The host compares in lower case (as the meta is kept); the rest exactly.
-    if (signalUrlKey(x.signal_url) !== seatSignalUrl(expect.signalHost, x.room_tag, x.slot)) return false;
+    } else if (signalUrlKey(x.signal_url) !== seatSignalUrl(expect.signalHost, x.room_tag, x.slot)) return false;
   }
   if (!safeReturnPath(x.return_path)) return false;
   if (x.ice_servers !== undefined && x.ice_servers !== null && !Array.isArray(x.ice_servers)) return false;
@@ -166,7 +237,8 @@ const REFUSED_MAX_CHARS = 16384;
  * when either is unreadable (the lease then runs out by itself, 120 s after its last beat).
  */
 export function refusedGiveBack(h, expect) {
-  if (!h || typeof h !== 'object' || !expect || typeof expect.roomServerUrl !== 'string' || !expect.roomServerUrl.startsWith('https://')) return null;
+  if (!h || typeof h !== 'object' || !expect || typeof expect.roomServerUrl !== 'string') return null;
+  if (!(expect.home ? isHomeRoomServerUrl(expect.roomServerUrl) : expect.roomServerUrl.startsWith('https://'))) return null;
   if (h.room_server_url !== expect.roomServerUrl) return null;
   if (typeof h.reservation !== 'string' || !RESERVATION.test(h.reservation)) return null;
   const lease = typeof h.room_token === 'string' && TOKENISH.test(h.room_token) && typeof h.lease_id === 'string' && UUID.test(h.lease_id);
@@ -185,17 +257,19 @@ export function refusedGiveBack(h, expect) {
  * path, else ROOMS_PATH. expect is required here: a seat page without its
  * room server metas refuses every entry.
  */
-export function takeRoomSeatHandoff({ storage = session(), now = Date.now(), expect = null } = {}) {
+export function takeRoomSeatHandoff({ storage = session(), now = Date.now(), expect = null, key = ROOM_SEAT_HANDOFF_KEY } = {}) {
   const none = { status: 'none', handoff: null, returnPath: ROOMS_PATH };
   if (!storage) return none;
+  // A party panel's own key (THE PARTY PANEL'S OWN KEY) only with the home metas; any other key is never read.
+  if (key !== ROOM_SEAT_HANDOFF_KEY && !(expect && expect.home && typeof key === 'string' && PARTY_PANEL_KEY.test(key))) return none;
   let raw = null;
-  try { raw = storage.getItem(ROOM_SEAT_HANDOFF_KEY); } catch { return none; }
-  try { storage.removeItem(ROOM_SEAT_HANDOFF_KEY); } catch { /* storage off: nothing stored */ }
+  try { raw = storage.getItem(key); } catch { return none; }
+  try { storage.removeItem(key); } catch { /* storage off: nothing stored */ }
   if (!raw) return none;
   let h = null;
   try { h = JSON.parse(raw); } catch { h = null; }
   const back = h && typeof h === 'object' && safeReturnPath(h.return_path) ? h.return_path : ROOMS_PATH;
-  if (!expect || !expect.roomServerUrl || !expect.signalHost || !validRoomSeatHandoff(h, now, expect)) {
+  if (!expect || !expect.roomServerUrl || !(expect.signalHost || expect.home) || !validRoomSeatHandoff(h, now, expect)) {
     const giveBack = refusedGiveBack(h, expect);
     let stashed = false;
     if (!giveBack && h && typeof h === 'object' && typeof h.reservation === 'string' && RESERVATION.test(h.reservation) && raw.length <= REFUSED_MAX_CHARS) {
@@ -285,12 +359,24 @@ export function seatMetas(doc = globalThis.document) {
   const lower = host ? host.toLowerCase() : '';
   const signalHost = lower && isHostName(lower) ? lower : null; // kept as validated, lower case
   const roomSeat = read('doc-build') === ROOM_SEAT_BUILD;
+  // THE HOME SEAT (the header): the room seat build, the home meta, this page on loopback, both home URLs in their
+  // exact forms and a LAN list mp-lan.js takes. Any miss leaves home off, and then the public expect below as ever.
+  let home = null;
+  const pageHost = doc && doc.location && typeof doc.location.hostname === 'string' ? doc.location.hostname : '';
+  if (roomSeat && read('doc-room-network') === HOME_NETWORK && LOOPBACK_PAGE.test(pageHost) && isHomeRoomServerUrl(roomServerUrl)) {
+    const signalBase = read('doc-room-signal-url');
+    const lan = read('doc-room-lan') || '127.0.0.0/8';
+    let lanOk = false;
+    try { createLanAllowlist(lan); lanOk = true; } catch { lanOk = false; }
+    if (signalBase && HOME_SIGNAL_BASE.test(signalBase) && lanOk) home = Object.freeze({ signalBase, lan });
+  }
   // expect only with the room seat build: a page without it has no expect,
   // so a hand-off is refused there even if the other metas are present.
   return {
     build: read('doc-build'),
     roomSeat,
-    expect: roomSeat && roomServerUrl && signalHost ? { roomServerUrl, signalHost } : null,
+    home: !!home,
+    expect: home ? { roomServerUrl, signalHost: null, home } : roomSeat && roomServerUrl && signalHost ? { roomServerUrl, signalHost } : null,
   };
 }
 
@@ -311,9 +397,24 @@ export function isReload(perf = globalThis.performance) {
  * provisions with { replace: true }. The seat no longer holds return_path
  * after its own reload (the entry is gone), so that way back is ROOMS_PATH.
  */
-export function roomSeatIntake({ storage = session(), now = Date.now(), expect = null, reload = false } = {}) {
-  const t = takeRoomSeatHandoff({ storage, now, expect });
+export function roomSeatIntake({ storage = session(), now = Date.now(), expect = null, reload = false, key = ROOM_SEAT_HANDOFF_KEY } = {}) {
+  const t = takeRoomSeatHandoff({ storage, now, expect, key });
   if (t.status === 'ok') return { go: null, handoff: t.handoff, status: 'ok' };
-  if (t.status === 'none' && reload) markRoomSeatReplace(now, storage);
-  return { go: t.returnPath, handoff: null, status: t.status, replace: t.status === 'none' && reload, giveBack: t.giveBack ?? null };
+  // A party panel's reload sets no replace flag: the flag is the tab's, and the party page, not the lobby, seats it again.
+  const replace = t.status === 'none' && reload && key === ROOM_SEAT_HANDOFF_KEY;
+  if (replace) markRoomSeatReplace(now, storage);
+  return { go: t.returnPath, handoff: null, status: t.status, replace, giveBack: t.giveBack ?? null };
+}
+
+/**
+ * THE HIDDEN WINDOW (John R Reeves III, MHA, 2026-11-29, "Yes, title only"). A browser slows a page whose window is
+ * minimized or fully covered (its timers and drawing), so a room seat's game can fall behind. Nothing is put over the
+ * game: while the page is hidden and its board runs, only the page's title says so, which shows in the browser tab and
+ * on the Windows taskbar button; back in view, the title is as it was (base). Not on the home seat (DOC Home's windows
+ * keep running when covered: Edge is launched with its background slowing off) and not in a party frame.
+ */
+export const HIDDEN_SEAT_TITLE = 'Bring DOC back: your game may slow';
+const HIDDEN_TITLE_PHASES = new Set(['booting', 'linking', 'seated', 'reconnecting']);
+export function hiddenSeatTitle({ hidden = false, phase = null, home = false, party = false, base = '' } = {}) {
+  return hidden === true && HIDDEN_TITLE_PHASES.has(phase) && !home && !party ? HIDDEN_SEAT_TITLE : base;
 }

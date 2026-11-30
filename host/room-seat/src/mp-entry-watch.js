@@ -24,7 +24,10 @@ export const DOC2K_GAME = 'derbyo2k.zip';
 // Rev C (drbyocwc): tools/probe-page.mjs WATCH.
 export const REVC_WATCH = Object.freeze([['scene', 0x0C21A0F0], ['state', 0x0C21A2A8], ['role', 0x0C21A134], ['race_on', 0x0C3C12B8],
   ['recv_state', 0x0C21A2AC], ['phase', 0x0C21A284], ['done_mask', 0x0C21A278], ['rec_104', 0x0C21A610],
-  ['station', 0x0C21A144]]);
+  ['station', 0x0C21A144],
+  // C+44 of the care block (C = 0x0C21D6B8): the food quizzes' pick after races 10, 15, 23 and 33; mod 4, 2, 3, 2 gives
+  // the right plate or Yes / No (doc-ops we_revc.md food-quiz rule; Q2-replies V38). For DOC Home's tester, 2026-11-28.
+  ['quiz_c44', 0x0C21D6E4]]);
 // DOC '99 (derbyoc): lab run 3 J99 (the lab watch configs' j_phase and
 // j_state): PHASE is 1 at the lobby, 2 to 4 at entry, 5 to 7 in the race, 8
 // at the results and 0 between, as Rev C's. Only these two are pinned; the
