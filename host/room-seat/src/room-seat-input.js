@@ -160,11 +160,12 @@ export function seatGamepadMap(c) {
   return Object.freeze(out);
 }
 
-// createRoomSeatInput({ win, storage }): { buffer, input, controls, reload(), stop() }.
+// createRoomSeatInput({ win, storage, party, padChoice }): { buffer, input, controls, reload(), stop() }.
+// padChoice (room-seat-pad-choice.js, DOC Home's home seat only): this window reads only its chosen controller.
 // buffer goes to the board's init message as `input` (lb-board-worker.js). The page keeps the buffer's port 0 in
 // step with the input state on every change, and polls connected controllers once per animation frame.
 // storage defaults to the page's localStorage, READ ONLY here (this module never writes it).
-export function createRoomSeatInput({ win = globalThis.window, storage, party = false } = {}) {
+export function createRoomSeatInput({ win = globalThis.window, storage, party = false, padChoice = null } = {}) {
   if (storage === undefined) { try { storage = win && win.localStorage ? win.localStorage : null; } catch { storage = null; } }
   const buffer = allocateInputBuffer();
   const i32 = new Int32Array(buffer);
@@ -282,7 +283,10 @@ export function createRoomSeatInput({ win = globalThis.window, storage, party = 
   let stopped = false;
   const poll = () => {
     if (stopped) return;
-    try { input.pollGamepads(win.navigator && win.navigator.getGamepads ? win.navigator.getGamepads() : null); } catch { /* no pads */ }
+    try {
+      const pads = win.navigator && win.navigator.getGamepads ? win.navigator.getGamepads() : null;
+      input.pollGamepads(padChoice ? padChoice.pick(pads) : pads);
+    } catch { /* no pads */ }
     raf = win.requestAnimationFrame ? win.requestAnimationFrame(poll) : 0;
   };
   // A party panel reads no controller itself: the party page owns them all.
@@ -299,7 +303,8 @@ export function createRoomSeatInput({ win = globalThis.window, storage, party = 
       if (party) return partyMask !== 0;
       try {
         const pads = win && win.navigator && win.navigator.getGamepads ? win.navigator.getGamepads() : null;
-        return !!pads && Array.from(pads).some((p) => p && p.connected && Array.from(p.buttons || []).some((b) => b && (b.pressed || b.value > 0.5)));
+        const mine = padChoice ? [padChoice.current(pads)] : pads;
+        return !!mine && Array.from(mine).some((p) => p && p.connected && Array.from(p.buttons || []).some((b) => b && (b.pressed || b.value > 0.5)));
       } catch { return false; }
     };
     const step = () => {
@@ -323,8 +328,9 @@ export function createRoomSeatInput({ win = globalThis.window, storage, party = 
     }
     if (partyTimer && win.clearTimeout) win.clearTimeout(partyTimer);
     partyMask = 0;
+    if (padChoice) padChoice.stop();
     input.releaseAll();
     clearInput(i32);
   }
-  return { buffer, input, get controls() { return controls; }, reload, stop, padPress, padRelease, padReleaseAll, hold, unholdWhenIdle, held: () => holds.size > 0, party: !!party };
+  return { buffer, input, get controls() { return controls; }, reload, stop, padPress, padRelease, padReleaseAll, hold, unholdWhenIdle, held: () => holds.size > 0, party: !!party, padChoice };
 }

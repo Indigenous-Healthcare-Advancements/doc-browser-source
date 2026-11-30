@@ -119,7 +119,14 @@ export function createControlsPanel({ doc = globalThis.document, win = globalThi
   let root = null;
   let raf = 0;
   const el = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const firstPad = () => { try { return Array.from((win.navigator.getGamepads && win.navigator.getGamepads()) || []).find((p) => p && p.connected) || null; } catch { return null; } };
+  // The controller this window plays with: its chosen one at DOC Home (room-seat-pad-choice.js), else the first.
+  const firstPad = () => {
+    try {
+      const pads = (win.navigator.getGamepads && win.navigator.getGamepads()) || [];
+      if (seatInput && seatInput.padChoice) return seatInput.padChoice.current(pads);
+      return Array.from(pads).find((p) => p && p.connected) || null;
+    } catch { return null; }
+  };
 
   function commit(next) {
     prefs = next;
@@ -203,7 +210,19 @@ export function createControlsPanel({ doc = globalThis.document, win = globalThi
       : 'Tap Set on an action, then press any controller button or trigger. A button does one thing; an action can have several buttons. Saved on this device.');
     body.append(hint);
     if (custom && !used.custom[kind]) body.append(el('p', 'cm-note', 'Some action has nothing on it, so this seat uses the defaults until every action has one.'));
-    if (tab === 'pad' && !firstPad()) body.append(el('p', 'cm-note', 'No controller found yet. Connect one and press any button on it.'));
+    const choice = seatInput && seatInput.padChoice ? seatInput.padChoice : null;
+    if (tab === 'pad' && !firstPad()) body.append(el('p', 'cm-note', choice ? 'No controller chosen for this window yet. Press any button on the controller this window should play with.' : 'No controller found yet. Connect one and press any button on it.'));
+    // DOC Home: this window plays with one controller (room-seat-pad-choice.js); another can be chosen.
+    if (tab === 'pad' && choice && choice.chosen()) {
+      const c = choice.chosen();
+      const row = el('div', 'cm-swap');
+      row.append(el('span', '', `This window plays with controller ${c.index + 1} (${c.id.slice(0, 48)}).`));
+      const again = el('button', 'cm-swap-btn', 'Choose another controller');
+      again.type = 'button';
+      again.addEventListener('click', () => { choice.forget(); note = 'Press any button on the controller this window should play with.'; render(); });
+      row.append(again);
+      body.append(row);
+    }
     if (note) { const n = el('p', 'cm-note', note); n.setAttribute('role', 'status'); body.append(n); }
     if (tab === 'pad') {
       const sw = el('div', 'cm-swap');
