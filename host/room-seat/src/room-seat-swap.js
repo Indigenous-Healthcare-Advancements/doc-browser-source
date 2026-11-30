@@ -92,7 +92,13 @@ export function stationLine({ name, cardIn = false, raceOn = false, entered = fa
   return base;
 }
 /** The lines the page puts up when the station is the seat's ("Seat 1 in room r1.", "Seat 1. You can enter the next race."): stationLine may replace them, and nothing else that is not its own. */
-export const isSeatStartLine = (text) => typeof text === 'string' && /^Seat [0-9]{1,2}(?: in room [\w-]{1,64})?\.(?: You can enter the next race\.)?$/.test(text);
+// The seat start line's second sentence (mp-seat.js puts it up; isSeatStartLine matches it). One constant, alone on
+// its own line, so the words live in one place.
+export const NEXT_RACE_TEXT =
+  'You can enter the next race.';
+const escapeForRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SEAT_START_RE = new RegExp(`^Seat [0-9]{1,2}(?: in room [\\w-]{1,64})?\\.(?: ${escapeForRegExp(NEXT_RACE_TEXT)})?$`);
+export const isSeatStartLine = (text) => typeof text === 'string' && SEAT_START_RE.test(text);
 
 const isWords = (s) => typeof s === 'string' && s.trim().length > 0 && !/^[a-z0-9_]+$/.test(s.trim());
 const clean = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 300);
@@ -148,11 +154,11 @@ export async function runHorseSwap(choice, deps) {
   // 2. The hold.
   step('hold');
   let h = null;
-  for (let i = 0; i < 3; i++) {
+  for (let tries = 1; tries <= 3; tries += 1) {
     h = await quiet(() => d.hold());
     if (ended()) return out({ outcome: 'aborted' });
     if (!(noAnswer(h) || h.status === 429)) break;
-    if (i < 2) await d.wait(SWAP_RETRY_MS);
+    if (tries < 3) await d.wait(SWAP_RETRY_MS);
   }
   if (!okReply(h)) {
     if (noAnswer(h) || h.status === 429) return out({ outcome: 'kept', code: 'room_unreachable', words: SWAP_TEXT.roomUnreachable });

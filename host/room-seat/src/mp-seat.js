@@ -52,7 +52,9 @@ import { createPublicPolicy } from './mp-public.js';
 import { roomSeatIntake, seatMetas, isReload, handoffIceServers, mainViewIceServers, isRoomSlot, seatWaitCard, horseLabel, serverNow, wayBackWords, homeMainWhepUrl, partyPanel, partyHandoffKey, hiddenSeatTitle } from './room-seat-handoff.js';
 import { createSeatLease, readCheckout } from './seat-lease.js';
 import { seatEdition, releaseEdition } from './core-pin.js';
-import { editionFiles, linkTags } from './edition-b.js';
+import { editionFiles, linkTags, welcomeProblem, editionMessages, roomRecipe } from './edition-b.js';
+// ROOM ONLY: registers B73's recipe (revcb2) with edition-b.js, so this seat can build it (edition-b73.js).
+import './edition-b73.js';
 import { editionDef } from './editions.js';
 import { openStash } from './room-stash.js';
 import { createSaveQueue, REQUEST_TIMEOUT_MS as SAVE_REQUEST_MS } from './room-save-queue.js';
@@ -65,7 +67,7 @@ import { createSeatAudio, soundButtonView, mainButtonView, soundPromptView } fro
 import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-seat-layout.js';
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
 import { createLeaseSessions, leaseView } from './room-lease-session.js';
-import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine } from './room-seat-swap.js';
+import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT } from './room-seat-swap.js';
 import { chooserView, createHorseChooser } from './room-seat-chooser.js';
 import { createSeatCalls, giveBackRefusedSeat } from './room-seat-net.js';
 import { checkGameFiles, gameRefusalText, gameCheckWanted } from './game-check.js';
@@ -150,7 +152,8 @@ const REPORT_SAID_MS = 6000;
 const FILES_HOLD_MS = 600000;
 const FILES_ROOM_MS = 60000;
 const FILES_HELD_TEXT = 'Your seat is held while you choose your game files.';
-// The files panel of a Rev C Rebalanced seat (filesAskShow): it takes the stock Rev C files and builds Rebalanced from them.
+// The files panel of a Rev C Rebalanced seat (filesAskShow; revcb and revcb2 alike): it takes the stock Rev C files
+// and builds Rebalanced from them.
 const REVCB_FILES_TEXT = 'Rev C Rebalanced runs from your own stock Rev C files. Choose your Rev C game file and BIOS file (two .zip files; select both together). This seat builds Rebalanced from them on this device. They stay in this browser, so you only do this once on each device.';
 const FILES_READY_TEXT = 'Game files ready.';
 const FILES_END_TEXT = 'Your seat was given back because no game files were chosen. Join again when you have them ready.';
@@ -334,8 +337,9 @@ const signalBase = q.get('signal') || `ws://${location.host}/mp`;
 // is this browser's clock already: CLOCKS); the lab reads them from its
 // ticket.
 const peek = handoff ? { tag: handoff.room_tag, slot: handoff.slot, exp: handoff.room_ticket_exp, edition: (peekTicket(handoff.room_ticket) || {}).edition } : peekTicket(ticket);
-// The seat ticket's edition (the room's link tag, mp-room.js signTicket), or null.
-const ticketEdition = editionForLinkTag(peek && peek.edition);
+// The seat ticket's edition (the room's link tag, mp-room.js signTicket), or null. Read with the seat's release (the
+// hand-off's; LAB ONLY, a lab seat's ?release=), since B and B73 share tag 2 (lab-game-set.js editionForLinkTag).
+const ticketEdition = editionForLinkTag(peek && peek.edition, handoff ? handoff.release : q.get('release'));
 const signalUrlFor = (p) => (handoff ? handoff.signal_url : `${signalBase}?role=seat&room=${p.tag}&slot=${p.slot}`);
 let presses = [];
 try { presses = JSON.parse(q.get('presses') || '[]'); } catch { presses = []; }
@@ -516,7 +520,15 @@ link.onmessage = (e) => {
   // room's link (1c); the lab keeps the room's card.
   if (m.type === 'card') { if (handoff) return; card = m.bytes; state.hasCard = true; maybeStart(); return; }
   if (m.type === 'refused') { state.refused = m.reason; state.phase = 'refused'; msg.textContent = `The room refused this seat (${m.reason}).`; offerEnded(); return; }
-  if (m.type === 'taken') { stationMine = true; if (m.info && typeof m.info.resume === 'string') resumeInfo = { key: m.info.resume, ms: Number(m.info.resumeMs) || 0 }; if (state.warm) { state.warm = false; if (seatInput) seatInput.unholdWhenIdle('warm'); msg.textContent = settings ? (newHorseWaiting() ? `Seat ${settings.slot}. ${NEW_HORSE_START_TEXT}` : `Seat ${settings.slot}. You can enter the next race.`) : msg.textContent; } return; }
+  if (m.type === 'taken') { stationMine = true;
+    if (m.info && typeof m.info.resume === 'string') resumeInfo = { key: m.info.resume, ms: Number(m.info.resumeMs) || 0 };
+    if (state.warm) {
+      state.warm = false;
+      if (seatInput) seatInput.unholdWhenIdle('warm');
+      if (settings) msg.textContent = `Seat ${settings.slot}. ${newHorseWaiting() ? NEW_HORSE_START_TEXT : NEXT_RACE_TEXT}`;
+    }
+    return;
+  }
   if (m.type === 'card-ack') { state.cardAcks.push(m.verdict); return; }
   // The room ends this one seat (room-closing.js: its board does not run at full speed, the operator ended it, or the
   // field board failed in its race, which is void).
@@ -772,9 +784,9 @@ function filesAskShow(why = null) {
   state.filesAsk = { up: true, at: Date.now() };
   const set = labGameSet(releaseEdition(handoff.release));
   const label = handoff.release === 'revc' ? 'Rev C' : handoff.release === 'doc99' ? "DOC '99" : handoff.release === 'revcb' ? 'Rev C Rebalanced' : '';
-  // Rev C Rebalanced runs from the stock Rev C files (editions.js filesFrom 'A'): the player must not go looking for a
-  // "Rebalanced" file, so the panel says which files to choose.
-  if (filesUi.text && handoff.release === 'revcb') filesUi.text.textContent = REVCB_FILES_TEXT;
+  // Rev C Rebalanced (revcb, and revcb2's final recipe) runs from the stock Rev C files (editions.js filesFrom 'A'):
+  // the player must not go looking for a "Rebalanced" file, so the panel says which files to choose.
+  if (filesUi.text && (handoff.release === 'revcb' || handoff.release === 'revcb2')) filesUi.text.textContent = REVCB_FILES_TEXT;
   else if (filesUi.text && label && label !== 'Rev C') filesUi.text.textContent = `This game runs from your own copy. Choose your ${label} game file and BIOS file (two .zip files; select both together). They stay in this browser, so you only do this once on each device.`;
   if (filesUi.names && set) { filesUi.names.textContent = `The two files: ${set.game} (the game) and naomi.zip (the BIOS).`; filesUi.names.hidden = false; }
   filesUi.status.textContent = why || '';
@@ -1046,22 +1058,25 @@ function maybeStart() {
   if (ed && ticketEdition !== null && ticketEdition !== ed.edition) { endRoomSeat('bug', END_TEXT.core, 0, 'edition refused (ticket)'); return; }
   // ...and the room's game is the one this seat loaded.
   if (ed && files[1][0] !== settings.game) { endRoomSeat('bug', END_TEXT.core, 0, 'edition refused (wrong game)'); return; }
-  // Rev C Rebalanced (B): the game is rebuilt in page memory from the stock Rev C file, as the room did; the seat
-  // joins only if its rebuilt image gives the room's session tag (editions and images never mix).
+  // Rev C Rebalanced (B, release revcb; B73, release revcb2): the game is rebuilt in page memory from the stock Rev C
+  // file, from this seat's own edition's recipe (edition-b.js specFor), as the room did; the seat joins only if its
+  // rebuilt image gives the room's session tag (editions and images never mix: a B seat in a B73 room, or the
+  // reverse, has the same link tag 2 and another session tag, edition-b.js welcomeProblem 'image').
   const runEdition = ed ? ed.edition : (ticketEdition ?? filesEdition);
   const runDef = editionDef(runEdition);
   if (runDef && runDef.build === 'edition-b' && !rebuilt) {
     if (rebuilding) return;
     rebuilding = true;
-    msg.textContent = 'Building Rev C Rebalanced from your game files on this device.';
+    msg.textContent = editionMessages(runEdition).build;
     const byName = new Map(files);
     editionFiles({ edition: runEdition, setup: { files: [{ role: 'game', name: settings.game }] }, read: async (n) => new Uint8Array(byName.get(n)) }).then((built) => {
       rebuilding = false;
       const tags = linkTags(runEdition, built.joinHash);
-      if (tags.sessionTag !== settings.sessionTag || tags.edition !== settings.edition) {
+      if (welcomeProblem({ edition: runEdition, sessionTag: tags.sessionTag }, settings)) {
         if (handoff) { endRoomSeat('bug', END_TEXT.core, 0, 'edition refused (image)'); return; }
         state.phase = 'refused'; state.refused = 'image';
-        msg.textContent = 'This seat built a different Rev C Rebalanced image than the room. Check your Rev C files.';
+        // LAB ONLY (a room seat ended above). The edition id names which recipe: B and B73 share a display name.
+        msg.textContent = `This seat built a different ${runDef.name} image (edition ${runEdition}) than the room. Check your Rev C files.`;
         return;
       }
       files = files.map(([n, b]) => (n === settings.game ? [n, built.files[0][1].slice().buffer] : [n, b]));
@@ -1071,7 +1086,7 @@ function maybeStart() {
       rebuilding = false;
       if (handoff) { endRoomSeat('bug', END_TEXT.core, 0, 'edition refused (build)'); return; }
       state.phase = 'refused'; state.refused = 'build';
-      msg.textContent = `Cannot build Rev C Rebalanced: ${reportText(String(err && err.message ? err.message : err), 80)}.`;
+      msg.textContent = `Cannot build ${runDef.name} (edition ${runEdition}): ${reportText(String(err && err.message ? err.message : err), 80)}.`;
     });
     return;
   }
@@ -1164,6 +1179,9 @@ function maybeStart() {
     corePin: ed ? { edition: ed.edition } : null,
     // The board checks its files again: a room seat's always does (corePin names the edition); the lab seat's when its check is on.
     ...(gameCheck && !ed && runEdition ? { gamePin: { edition: runEdition } } : {}),
+    // A room edition's recipe (B73), for the board's own check of the built image: the worker never imports it, so
+    // the stable game's boards, which share lb-board-worker.js, never load it. Absent for B and every stock edition.
+    ...(roomRecipe(runEdition) ? { recipe: roomRecipe(runEdition) } : {}),
     // The care recorder: this player's own board reads a few words a frame (Rev C only; care-recorder.js).
     careWatch: true,
     // A NEW HORSE: no card in the reader; the board watches for the card the game writes (lb-board-worker.js).

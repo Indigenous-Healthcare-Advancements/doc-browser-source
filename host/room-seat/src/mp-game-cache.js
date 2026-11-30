@@ -16,6 +16,7 @@
 
 import { checkRomName, checkRomSize, ROM_DIR_NAME } from './rom-store.js';
 import { pickLabGameSet } from './lab-game-set.js';
+import { filesEditionOf } from './editions.js';
 
 export const CACHE_DIR = 'mp-lab-game-cache';
 export const CACHE_RECORD = 'cache.json';
@@ -98,12 +99,16 @@ export function createGameCache({ getRoot = defaultGetRoot, subtle = globalThis.
 
   // Returns { ok: true, files } with the cached [name, ArrayBuffer] pairs,
   // or { ok: false, reason } ('none' when nothing is cached).
+  // The record serves every edition of its files group (editions.js filesFrom): A, B and B73 all run the stock Rev C
+  // files, so a member moving between revc, revcb and revcb2 seats is not asked for them again. What is loaded is
+  // still the stock files, checked here (sizes, SHA-256, the wanted edition's game set) and by the seat (game-check).
   async function load(edition = 'A') {
     let d;
     try { d = await dir(false); } catch { return { ok: false, reason: 'none' }; }
     let record;
     try { record = JSON.parse(await (await (await d.getFileHandle(CACHE_RECORD)).getFile()).text()); } catch { return { ok: false, reason: 'none' }; }
-    if (!record || record.v !== 1 || record.edition !== edition || !Array.isArray(record.files) || record.files.length !== 2) return { ok: false, reason: 'record' };
+    const group = filesEditionOf(edition);
+    if (!record || record.v !== 1 || !group || filesEditionOf(record.edition) !== group || !Array.isArray(record.files) || record.files.length !== 2) return { ok: false, reason: 'record' };
     if (!subtle) return { ok: false, reason: 'no Web Crypto' };
     const files = [];
     for (const f of record.files) {

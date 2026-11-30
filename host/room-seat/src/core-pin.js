@@ -23,7 +23,7 @@
 // this page.
 // A future CSP needs script-src blob: (and worker-src as fits) for the glue.
 
-import { EDITION_REGISTRY } from './editions.js';
+import { EDITION_REGISTRY, editionDef } from './editions.js';
 
 export const CORE_JS_FILE = 'flycast_libretro.js';
 export const CORE_WASM_FILE = 'flycast_libretro.wasm';
@@ -35,12 +35,15 @@ export const CORE_WASM_FILE = 'flycast_libretro.wasm';
  * shim_nvmem_copy, which copies the battery memory out for the room server, room-nvmem.js). Earlier links:
  * b3e207a43 with shim_nvmem_copy, js a0b6f61a... wasm 428cc0cc... (2026-11-22); b3e207a43 without that export,
  * js d7bd2e87... wasm 6b4022ed... (web-2026.11.05-1).
+ * editions: the registry ids a room seat may load this core for. B73 (release revcb2, doc-ops #1456) is on the list
+ * with the same core: it links under B's tag 2, which this core already takes, and its session tag comes from its
+ * own built image. The list changed, the core did not.
  */
 export const SHIPPED_CORE = Object.freeze({
   core: '9f61211c3',
   js: '2d86310335f8d720725945cf60b3574722892e7728a4362ef2406b4070bd21cb',
   wasm: '2cee5239ac556e69c451ced2ed55de28e3dfd2941a8d654431dbca751fc752f4',
-  editions: Object.freeze(['A', 'B', 'J99']),
+  editions: Object.freeze(['A', 'B', 'B73', 'J99']),
 });
 
 export async function sha256Hex(subtle, bytes) {
@@ -50,27 +53,45 @@ export async function sha256Hex(subtle, bytes) {
   return s;
 }
 
-/** The stock edition whose files a room seat of this release picks and runs: 'A', 'J99', or null. */
+/**
+ * The edition a room seat of this release runs: 'A' (revc), 'J99' (doc99), 'B' (revcb, the three-fix Rev C
+ * Rebalanced) or 'B73' (revcb2, the final D-073 Rebalanced, doc-ops #1456), or null. B and B73 are built in page
+ * memory from the stock Rev C files, each from its own recipe (edition-b.js specFor).
+ */
 export function releaseEdition(release) {
-  return release === 'revc' ? 'A' : release === 'doc99' ? 'J99' : release === 'revcb' ? 'B' : null;
+  return release === 'revc' ? 'A' : release === 'doc99' ? 'J99' : release === 'revcb' ? 'B' : release === 'revcb2' ? 'B73' : null;
+}
+
+/**
+ * The registry row a link tag names for a room release, or null. A tag can name more than one edition (B and B73
+ * share tag 2), so the release decides: its own edition when that edition carries the tag, else the first row with
+ * the tag (no release, or a release whose edition has another tag: the caller then refuses the mismatch).
+ */
+export function linkTagEdition(tag, release = null) {
+  if (!Number.isInteger(tag)) return null;
+  const own = editionDef(releaseEdition(release));
+  if (own && own.linkTag === tag) return own;
+  return EDITION_REGISTRY.find((e) => e.linkTag === tag) || null;
 }
 
 /**
  * The seat's edition, from the hand-off's release and the room's welcome:
  * { edition } or { refused } (a reason word). The welcome's link tag names
- * the edition; its release must be the hand-off's, its game file that
- * release's set, and the edition one this seat can run (stock files).
+ * the edition (read together with the release, linkTagEdition); its release
+ * must be the hand-off's, its game file that release's set, and the edition
+ * the release's own.
  */
 export function seatEdition(release, settings) {
-  const want = release === 'revc' || release === 'revcb' ? 'drbyocwc' : release === 'doc99' ? 'derbyoc' : null;
+  const want = release === 'revc' || release === 'revcb' || release === 'revcb2' ? 'drbyocwc' : release === 'doc99' ? 'derbyoc' : null;
   if (!want) return { refused: 'release' };
   if (!settings || typeof settings !== 'object') return { refused: 'settings' };
-  const def = EDITION_REGISTRY.find((e) => e.linkTag === settings.edition);
+  const def = linkTagEdition(settings.edition, release);
   if (!def) return { refused: 'edition' };
   if (def.release !== want) return { refused: 'edition' };
   if (settings.game !== `${want}.zip`) return { refused: 'game' };
-  // The release names its edition: revc and doc99 run stock files; revcb is Rev C Rebalanced, built in page memory
-  // from the stock Rev C files (edition-b.js; the seat checks the rebuilt image against the room's session tag).
+  // The release names its edition: revc and doc99 run stock files; revcb (B) and revcb2 (B73) are Rev C Rebalanced,
+  // built in page memory from the stock Rev C files, each from its own recipe (edition-b.js; the seat checks the
+  // rebuilt image against the room's session tag, which is what keeps a B room and a B73 room apart).
   if (def.id !== releaseEdition(release)) return { refused: 'build' };
   return { edition: def.id };
 }

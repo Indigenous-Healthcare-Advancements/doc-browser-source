@@ -87,3 +87,10 @@ before the page is served.
   controller choice) and the room seat core, unchanged since `web-2026.11.28-1`,
   all matching the tag. `/pilot` is unchanged since `web-2026.11.26-1` and is not
   recorded again.
+- `web-2026.11.30-2`: recorded 2026-11-30 before the production deploy, from the
+  files the lobby will serve (doc-web 09e0b19: Rev C Rebalanced final, D-073, as its
+  own room release `revcb2`, edition B73). 171 source files. `/room-seat`: the page,
+  60 modules (two new: `edition-b73.js`, which registers B73's recipe for a room seat
+  only, and `edition-b73-spec.js`, the recipe) and the room seat core, unchanged since
+  `web-2026.11.28-1`, all matching the tag. `/pilot` is unchanged since
+  `web-2026.11.26-1` and is not recorded again.

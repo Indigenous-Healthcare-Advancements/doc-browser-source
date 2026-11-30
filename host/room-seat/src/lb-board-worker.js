@@ -19,7 +19,7 @@
 // the board never starts. Every other board imports ./core/ as before.
 
 import { loadPinnedCore } from './core-pin.js';
-import { checkGameFiles, boardCheckEdition } from './game-check.js';
+import { checkGameFiles, boardCheckEdition, takeBoardRecipe } from './game-check.js';
 import { FS_PATHS, DEFAULT_CORE_OPTIONS, mountRom } from './core-bridge.js';
 import { mountCard, createCardWatcher, prepareNewCard, swapCoreCard } from './card-store.js';
 import { NVMEM_BYTES, mountMemory, readCoreEeprom, sameBytes, createStableReader } from './room-nvmem.js';
@@ -295,6 +295,12 @@ async function init(msg) {
   // starts. The host's own boards and the lab cabinet carry neither flag: nothing is checked, as before.
   const checkEdition = boardCheckEdition(msg);
   if (checkEdition !== null) {
+    // A room edition's recipe (B73) comes in the init message (mp-seat.js roomRecipe): this worker never imports it,
+    // so the stable game's boards never load it. A missing, malformed or wrong-manifest text leaves no recipe, and the
+    // check refuses. A well-formed text with the right manifest but other edits IS taken here (its pin is its own); the
+    // real pin is enforced where the pages build, so the seat's image then fails this check (game-check.js
+    // takeBoardRecipe has the whole account).
+    takeBoardRecipe(msg);
     let g;
     try { g = await checkGameFiles({ edition: checkEdition, files: msg.files, built: true, subtle: crypto.subtle }); } catch { g = { ok: false, which: 'game', why: 'unreadable', member: null, name: null }; }
     if (!g.ok) { post('game-refused', { which: g.which, why: g.why, name: g.name }); return false; }

@@ -161,7 +161,8 @@ export function createHorseChooser({ doc = globalThis.document, root, onPick = (
     keepEl.disabled = busy;
     buttons.push(keepEl);
     if (leaveEl) {
-      leaveEl.hidden = view.keep.action !== 'keep'; // the other horse's panel: its last button is Leave seat already
+      // Hidden on the other horse's panel, whose final button already leaves the seat.
+      leaveEl.hidden = view.keep.action !== 'keep';
       leaveEl.textContent = CHOOSER_LEAVE;
       leaveEl.disabled = busy;
       if (!leaveEl.hidden) buttons.push(leaveEl);
