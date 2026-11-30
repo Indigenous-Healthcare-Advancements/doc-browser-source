@@ -57,6 +57,7 @@ import { editionDef } from './editions.js';
 import { openStash } from './room-stash.js';
 import { createSaveQueue, REQUEST_TIMEOUT_MS as SAVE_REQUEST_MS } from './room-save-queue.js';
 import { createRoomSeatInput, partyFrame } from './room-seat-input.js';
+import { createPadChoice } from './room-seat-pad-choice.js';
 import { createControlsPanel } from './room-seat-controls.js';
 import { createMainView, mainWhepUrl, mainViewSupported } from './room-main-view.js';
 import { createRoomSeatPad, padLangFor } from './room-seat-pad.js';
@@ -134,7 +135,9 @@ const filesUiOk = !!(filesUi && filesUi.box && filesUi.status && filesUi.chooser
 let filesTimer = null;
 // (notePageError is defined further down: a start fault is kept here and noted once the page is set up.)
 let seatInputFault = null;
-if (handoff) { try { seatInput = createRoomSeatInput({ win: window, party: partyOn }); } catch (err) { seatInputFault = `controls not started (${String(err && err.message ? err.message : err).slice(0, 60)})`; } }
+// DOC Home's home seat (not a party panel): a controller per window (room-seat-pad-choice.js).
+const homePadChoice = () => { try { return createPadChoice({ win: window }); } catch { return null; } };
+if (handoff) { try { seatInput = createRoomSeatInput({ win: window, party: partyOn, padChoice: metas.expect && metas.expect.home && !partyOn ? homePadChoice() : null }); } catch (err) { seatInputFault = `controls not started (${String(err && err.message ? err.message : err).slice(0, 60)})`; } }
 // Keys typed in the page's first moments belong to the page before it: the F shortcut waits this long.
 const TYPED_AHEAD_MS = 5000;
 // How long a refusal's own words stay on the page before it goes back.
