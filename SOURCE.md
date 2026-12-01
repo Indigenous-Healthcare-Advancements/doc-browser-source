@@ -32,8 +32,8 @@ down, in `src/lb/`, with their relative imports adjusted to match;
 The room seat page at `/room-seat` is `host/room-seat/mp-seat.html` with the
 modules of `host/room-seat/src/` beside it, and one core, in `src/core/`: the
 five-board core linked with one more export (section 9), with one Flycast patch
-more since 2026-11-28 (section 10) and one more again, patch 0012, which lets
-it link DOC II (section 11).
+more since 2026-11-28 (section 10) and two more again, patches 0012 and 0013, which let
+it link and run DOC II (section 11).
 
 The deployed `flycast_libretro.js` files pass through Git with line-ending
 normalisation, so the 16 CRLF line ends the linker writes into each become
@@ -46,9 +46,9 @@ Everything below is in this repository except upstream Flycast itself.
 | | Single-board core (`/pilot`) | Five-board core (`/pilot`) | Room seat core (`/room-seat`) |
 |---|---|---|---|
 | Upstream base | Flycast 8412d3d8a391 (https://github.com/flyinghead/flycast) | same | same |
-| Patch series | `flycast/patches/0001` to `0023` | `flycast/patches/0001` to `0023`, then `flycast/patches-linkbus2/0001` to `0010` | `flycast/patches/0001` to `0023`, then `flycast/patches-linkbus2/0001` to `0012` |
-| Resulting Flycast tree | commit 4cb999d50434, tree 8fee3edf1bc4 | commit b3e207a43bcf, tree 9369df86118d | commit 4db7d6adf1b7, tree 95d4e310254f |
-| Version string inside the wasm | `v2.6-318-g4cb999d50` | `v2.6-328-gb3e207a43` | `v2.6-330-g4db7d6adf` |
+| Patch series | `flycast/patches/0001` to `0023` | `flycast/patches/0001` to `0023`, then `flycast/patches-linkbus2/0001` to `0010` | `flycast/patches/0001` to `0023`, then `flycast/patches-linkbus2/0001` to `0013` |
+| Resulting Flycast tree | commit 4cb999d50434, tree 8fee3edf1bc4 | commit b3e207a43bcf, tree 9369df86118d | commit f1f403f01db8, tree 6bc57e43f85d |
+| Version string inside the wasm | `v2.6-318-g4cb999d50` | `v2.6-328-gb3e207a43` | `v2.6-331-gf1f403f01` |
 | Library build | `scripts/build-win.ps1` | `scripts/build-win.ps1 -SourceDir <ExtRoot>/wt-linkbus2` | the same |
 | Link | `scripts/link-win.ps1` | `scripts/link-linkbus2.ps1` at tag `web-2026.11.05-1` | `scripts/link-linkbus2.ps1` |
 | Host shim linked in | `host/shim/libretro_shim.c`, `core_config_shim.cpp`, `debug_state_shim.cpp`, `stubs/flycast_stubs.c` | the same plus `host/shim/linkbus_shim.cpp` at tag `web-2026.11.05-1` | the same plus `host/shim/linkbus_shim.cpp` |
@@ -106,8 +106,9 @@ foreach ($t in 'wt-8412d3d8a', 'wt-linkbus2') {
 git -C <ExtRoot>\wt-linkbus2 am --keep-cr --committer-date-is-author-date <doc-browser-source>\flycast\patches-linkbus2\*.patch
 
 # Checks: wt-8412d3d8a HEAD is 4cb999d50434f7ad00bdbee2ef0d62b68804bdbe;
-#         wt-linkbus2 HEAD is 4db7d6adf1b702a6c95aeb0fc69f079596424078
-#         (after patch 0011 it was 9f61211c35831cbfbbbca0fafa87158b92435cd9,
+#         wt-linkbus2 HEAD is f1f403f01db8e5711bd9ed1c11eb0bae51136eea
+#         (after patch 0012 it was 4db7d6adf1b702a6c95aeb0fc69f079596424078,
+#         after patch 0011 9f61211c35831cbfbbbca0fafa87158b92435cd9,
 #         after patch 0010 b3e207a43bcf4d54585f9e04bbde349eccc5cfa4).
 
 # 3. Libraries (about 2 minutes each on 32 threads)
@@ -151,7 +152,7 @@ swap the prefix in your output before hashing (section 6 did this).
 
 Flycast's CMake runs `git describe --tags` at configure time and stores the
 result. Both trees, rebuilt from the patches with the committer settings
-above, are commits 4cb999d50434 and 4db7d6adf1b7 again (9f61211c3583 at tag
+above, are commits 4cb999d50434 and f1f403f01db8 again (9f61211c3583 at tag
 `web-2026.11.30-2`, b3e207a43bcf at tag `web-2026.11.05-1`), so the strings
 match.
 
@@ -406,68 +407,82 @@ bytes as linked, with the 16 CRLF line ends the linker writes) and of
 `flycast_libretro.wasm` (2cee5239ac55..., 4,413,662 bytes), and the page
 refuses any other core. The release record (`RELEASES/`) lists both in full.
 
-## 11. The room seat core with patch 0012 (DOC II's link tag 6), 2026-12-01
+## 11. The room seat core with patches 0012 and 0013 (DOC II), 2026-12-01
 
-The room seat page and the rooms run the core of section 10 with one Flycast
-patch more, `flycast/patches-linkbus2/0012`. The game page at `/pilot` still
+The room seat page and the rooms run the core of section 10 with two Flycast
+patches more, `flycast/patches-linkbus2/0012` and `0013`. Together they let
+a room run Derby Owners Club II (`derbyoc2`). The game page at `/pilot` still
 serves the cores of release `web-2026.11.05-1`, which this change does not
 touch.
 
 What changed, compared with the core of section 10:
 
-- Flycast, one patch:
-  `0012-linkbus-accept-the-DOC-II-D2-6-edition-tag.patch` (2 files). The
-  page's edition registry gives Derby Owners Club II (`derbyoc2`) link tag 6,
-  shared by the stock image and the English one: their rooms' session tags
-  keep them apart. The core of section 10 refused tag 6 when the page
-  installed the mailbox, so a DOC II board could not link.
-  - `core/network/linkbus.h` adds `Edition::D2 = 6` and accepts it in
-    `linkbusEditionKnown`. Frames whose tag differs from the board's own are
-    still dropped and counted, as for every other tag.
-  - `tests/linkbus/linkbus_test.cpp` adds one unit test: tags 1 to 6 known,
-    0 and 7 not; a DOC II board drops every other edition's frames and theirs
-    drop DOC II's; a DOC II frame with another session tag is refused.
-- The patch is made with one line of context (`git format-patch -U1`).
-  Applied after 0001 to 0011 as section 4 says, it gives commit
-  4db7d6adf1b702a6c95aeb0fc69f079596424078 (tree 95d4e310254f), so the
-  version string inside the wasm is `v2.6-330-g4db7d6adf`.
+- Flycast, two patches, each made with one line of context
+  (`git format-patch -U1`):
+  - `0012-linkbus-accept-the-DOC-II-D2-6-edition-tag.patch` (2 files). The
+    page's edition registry gives DOC II link tag 6, shared by the stock
+    image and the English one: their rooms' session tags keep them apart.
+    The core of section 10 refused tag 6 when the page installed the
+    mailbox, so a DOC II board could not link.
+    - `core/network/linkbus.h` adds `Edition::D2 = 6` and accepts it in
+      `linkbusEditionKnown`. Frames whose tag differs from the board's own
+      are still dropped and counted, as for every other tag.
+    - `tests/linkbus/linkbus_test.cpp` adds one unit test: tags 1 to 6
+      known, 0 and 7 not; a DOC II board drops every other edition's frames
+      and theirs drop DOC II's; a DOC II frame with another session tag is
+      refused.
+  - `0013-card_reader-DOC-II-gets-the-CRP-1231BR-reader-as-DOC.patch` (1
+    file, 1 line). `card_reader::derbyInit` gave every Derby game but DOC WE
+    the CRP-1231LR card reader. DOC II talks to the CRP-1231BR, as DOC WE
+    does, so a linked DOC II seat stayed on its card initialising message.
+    The patch adds DOC II's game id (`" DERBY OWNERS CLUB II-----------"`)
+    to the BR case. Every other game id takes the reader it took before.
+- Applied after 0001 to 0011 as section 4 says, 0012 gives commit
+  4db7d6adf1b702a6c95aeb0fc69f079596424078 (tree 95d4e310254f) and 0013
+  gives commit f1f403f01db8e5711bd9ed1c11eb0bae51136eea (tree
+  6bc57e43f85d), so the version string inside the wasm is
+  `v2.6-331-gf1f403f01`.
 
 What did not change: the host shims (`host/shim/`), the stubs and the link
 script are those of section 10. The single-board core is untouched.
 
 To rebuild it, follow section 4 as written: the five-board tree with all
-twelve patches of `flycast/patches-linkbus2`, `scripts/build-win.ps1
+thirteen patches of `flycast/patches-linkbus2`, `scripts/build-win.ps1
 -SourceDir <ExtRoot>\wt-linkbus2`, then `scripts/link-linkbus2.ps1`, with an
 emsdk whose system libraries are the release's prebuilt ones (5.4).
 
 To rebuild the core of section 10 (served at `/room-seat` until this release),
 use this file and the patch series at tag `web-2026.11.30-2`.
 
-Checks made on the build PC, 2026-12-01:
+Checks made on the build PC, 2026-12-01, before 0013 (on a core of 0001 to
+0012, commit 4db7d6adf, built with the build of section 10):
 
-1. The library of commit 4db7d6adf was built with the build of section 10.
-   Of its 237 members, 235 are byte for byte those of the section 10 core's
-   library. The two that differ are `libretro.cpp.o`, which carries the
-   version string, and `linkbus_web.cpp.o`, which makes the tag check.
+1. Of its library's 237 members, 235 were byte for byte those of the section
+   10 core's library. The two that differed were `libretro.cpp.o`, which
+   carries the version string, and `linkbus_web.cpp.o`, which makes the tag
+   check.
 2. The same link of the section 10 core's library gave the section 10 core
-   byte for byte, so the toolchain was the released one. The new core was
-   linked three times and every link gave the same bytes.
-3. The new `flycast_libretro.js` is byte for byte the one of section 10;
-   only the `.wasm` changed.
-4. The LinkBus unit tests (`tests/linkbus/run-tests.sh`): 32 tests, 4,207
+   byte for byte, so the toolchain was the released one. The 0012 core was
+   linked three times and every link gave the same bytes. Its
+   `flycast_libretro.js` was byte for byte the one of section 10.
+3. The LinkBus unit tests (`tests/linkbus/run-tests.sh`): 32 tests, 4,207
    checks, 0 failures.
-5. Linked runs, 3,600 frames each, every sample compared: the editions with
+4. Linked runs, 3,600 frames each, every sample compared: the editions with
    tags 1 to 5 (A, B, J99, J2K and RD) at four and at eight seats, each on
-   the new core and on the section 10 core, gave identical results in all 10
-   pairs. Every run linked every seat by frame 720 with 0 errors. B73 links
-   under B's tag 2.
-6. DOC II on the new core, 6,000 frames, under its own tag 6: at four seats
-   and at eight, every seat linked (from frame 660, the master from frame
-   1,020) with 0 errors.
+   the 0012 core and on the section 10 core, gave identical results in all
+   10 pairs. B73 links under B's tag 2.
+5. DOC II under its own tag 6, at four and at eight seats: every seat linked
+   with 0 errors, and every seat stayed on its card initialising message.
+6. A lab build with 0013's change on top: at four seats every seat passed
+   card init and reached the attract screen, with 0 errors.
+
+The checks of the release build (commit f1f403f01: its library, three
+links, the digests, the 10 pairs against the section 10 core, and DOC II at
+four and eight seats past card init) are added here when they are made, in
+the lab slot of 2026-12-01 at 21:30 Pacific.
 
 The page pins the core it loads, as in section 10: `host/room-seat/src/core-pin.js`
-holds the SHA-256 digest of `flycast_libretro.js` (2d86310335f8..., 234,902
-bytes as linked, the same as section 10) and of `flycast_libretro.wasm`
-(25d529f64e92..., 4,413,652 bytes), and the page refuses any other core. The
-pin lists the editions a room seat may load the core for; DOC II joins the list
-with this core. The release record (`RELEASES/`) lists both digests in full.
+holds the SHA-256 digests of `flycast_libretro.js` and
+`flycast_libretro.wasm`, and the page refuses any other core. The pin lists
+the editions a room seat may load the core for; DOC II joins the list with
+this core. The release record (`RELEASES/`) lists both digests in full.
