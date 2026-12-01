@@ -1,0 +1,83 @@
+From 4db7d6adf1b702a6c95aeb0fc69f079596424078 Mon Sep 17 00:00:00 2001
+From: John R Reeves III <johnreevesiii@outlook.com>
+Date: Mon, 30 Nov 2026 16:50:50 -0800
+Subject: [PATCH] linkbus: accept the DOC II (D2, 6) edition tag
+
+The browser edition registry (doc-web host/src/editions.js, doc-ops
+#1472) gives DOC II (derbyoc2) link tag 6, shared by the stock image and
+the English one (D2E): their rooms' session tags keep them apart.
+linkbus_install_mailbox refused it (returned 2). Frames whose tag
+differs from the board's own are still dropped and counted (badEdition).
+Unit test: tags 1 to 6 known, 0 and 7 not; a D2 board drops every other
+edition's frames and theirs drop D2's; a D2 frame with another session
+tag is refused.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MGX7KMEfqCf9PhCQoKWA2z
+---
+ core/network/linkbus.h         |  3 ++-
+ tests/linkbus/linkbus_test.cpp | 39 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 41 insertions(+), 1 deletion(-)
+
+diff --git a/core/network/linkbus.h b/core/network/linkbus.h
+index 39259ac7e..b355564ea 100644
+--- a/core/network/linkbus.h
++++ b/core/network/linkbus.h
+@@ -60,2 +60,3 @@ enum class Edition : u8
+ 	RD = 5,	// World Edition EX Rev D (derbyocw), stock image
++	D2 = 6,	// DOC II (derbyoc2): the stock image and the English one (D2E) share it; the session tag keeps them apart
+ };
+@@ -66,3 +67,3 @@ inline bool linkbusEditionKnown(int e)
+ 	return e == (int)Edition::A || e == (int)Edition::B || e == (int)Edition::J99
+-		|| e == (int)Edition::J2K || e == (int)Edition::RD;
++		|| e == (int)Edition::J2K || e == (int)Edition::RD || e == (int)Edition::D2;
+ }
+diff --git a/tests/linkbus/linkbus_test.cpp b/tests/linkbus/linkbus_test.cpp
+index a0386f786..9abc75c3e 100644
+--- a/tests/linkbus/linkbus_test.cpp
++++ b/tests/linkbus/linkbus_test.cpp
+@@ -262,2 +262,41 @@ TEST(edition_tag_refusal_wire_checks)
+ 
++TEST(edition_tags_known_and_d2_kept_apart)
++{
++	// The tags the browser edition registry hands out (doc-web host/src/editions.js): A, B, J99, J2K, RD and D2.
++	for (int e = 1; e <= 6; e++)
++		CHECK(linkbusEditionKnown(e));
++	CHECK_EQ((int)Edition::D2, 6);
++	CHECK(!linkbusEditionKnown(0));
++	CHECK(!linkbusEditionKnown(7));
++	CHECK(!linkbusEditionKnown(255));
++	CHECK(!linkbusEditionKnown(-1));
++	// A DOC II board drops every other edition's frames, and the others drop DOC II's.
++	WireExpect e;
++	e.edition = Edition::D2;
++	e.sessionTag = 77;
++	e.slotCount = 4;
++	e.slotSize = 16;
++	auto d2 = makeSlotFrame(2, 4, 16, Edition::D2, 77, 1);
++	CHECK(checkSlotFrame(d2.data(), (u32)d2.size(), e, nullptr) == FrameCheck::Ok);
++	for (Edition other : { Edition::A, Edition::B, Edition::J99, Edition::J2K, Edition::RD, Edition::Unknown })
++	{
++		auto f = makeSlotFrame(2, 4, 16, other, 77, 1);
++		CHECK(checkSlotFrame(f.data(), (u32)f.size(), e, nullptr) == FrameCheck::BadEdition);
++	}
++	WireExpect j;
++	j.edition = Edition::J99;
++	j.sessionTag = 77;
++	j.slotCount = 4;
++	j.slotSize = 16;
++	CHECK(checkSlotFrame(d2.data(), (u32)d2.size(), j, nullptr) == FrameCheck::BadEdition);
++	// The stock and English DOC II rooms share tag 6: their session tags (from the image hash) keep them apart.
++	auto en = makeSlotFrame(2, 4, 16, Edition::D2, 78, 1);
++	CHECK(checkSlotFrame(en.data(), (u32)en.size(), e, nullptr) == FrameCheck::BadHeader);
++	e.targetNode = 1;
++	auto ad2 = makeAssembled(1, 4, 16, Edition::D2, 77, 10, 4);
++	CHECK(checkAssembledFrame(ad2.data(), (u32)ad2.size(), e, nullptr) == FrameCheck::Ok);
++	auto arc = makeAssembled(1, 4, 16, Edition::RD, 77, 10, 4);
++	CHECK(checkAssembledFrame(arc.data(), (u32)arc.size(), e, nullptr) == FrameCheck::BadEdition);
++}
++
+ TEST(edition_tag_refusal_hub)
+-- 
+2.56.0.windows.3
+
