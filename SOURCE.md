@@ -476,10 +476,32 @@ Checks made on the build PC, 2026-12-01, before 0013 (on a core of 0001 to
 6. A lab build with 0013's change on top: at four seats every seat passed
    card init and reached the attract screen, with 0 errors.
 
-The checks of the release build (commit f1f403f01: its library, three
-links, the digests, the 10 pairs against the section 10 core, and DOC II at
-four and eight seats past card init) are added here when they are made, in
-the lab slot of 2026-12-01 at 21:30 Pacific.
+Checks of the release build, commit f1f403f01, 2026-12-01 (built on the
+build PC with the build of section 10; the seat runs of check 4 on a second
+lab PC):
+
+1. Of its library's 237 members, 235 were byte for byte those of the 0012
+   core's library. The two that differed were `card_reader.cpp.o` (the
+   patch) and `libretro.cpp.o` (the version string). Library SHA-256
+   `86a2152634ce375a8ba65b9def2cb1b3d4af4ba7e18a6614be6dea92c87987d7`.
+2. The same link of the section 10 core's library gave the section 10 core
+   byte for byte, so the toolchain was the released one. The release core
+   was linked three times and every link gave the same bytes. Its
+   `flycast_libretro.js` was byte for byte the one of section 10, and the
+   version string inside its wasm was `v2.6-331-gf1f403f01`.
+
+   ```
+   SHA-256 flycast_libretro.js    2d86310335f8d720725945cf60b3574722892e7728a4362ef2406b4070bd21cb  (234,902 bytes)
+   SHA-256 flycast_libretro.wasm  61108d31d709b18011cfba98b22eeb9447c3c21629d6c669f6389c7f6508ab41  (4,413,710 bytes)
+   ```
+
+3. DOC II under tag 6 at four seats, 6,000 frames: finished with 0 errors,
+   every seat linked, and every seat past card init on the attract screen.
+4. Linked runs, 3,600 frames each, every sample compared: A, B, J99, RD and
+   J2K at four and at eight seats, each on the release core and on the
+   section 10 core, gave identical results in all 10 pairs.
+5. DOC II at eight seats on the release core is still to run; it is added
+   here when it is made.
 
 The page pins the core it loads, as in section 10: `host/room-seat/src/core-pin.js`
 holds the SHA-256 digests of `flycast_libretro.js` and
