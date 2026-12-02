@@ -15,7 +15,7 @@ served as written.
 |---|---|
 | the seat page | `mp-seat.html` |
 | `src/*.js` | `src/*.js` |
-| `src/core/flycast_libretro.{js,wasm}` | the five-board core with Flycast patch 0011, linked with the `shim_nvmem_copy` export (`../../SOURCE.md` sections 9 and 10); `src/core-pin.js` holds its two SHA-256 digests and the page refuses any other core |
+| `src/core/flycast_libretro.{js,wasm}` | the five-board core with Flycast patches 0011 to 0013, linked with the `shim_nvmem_copy` export (`../../SOURCE.md` sections 9 to 11); `src/core-pin.js` holds its two SHA-256 digests and the page refuses any other core |
 
 The page needs cross-origin isolation (COOP `same-origin`, COEP
 `require-corp`) for SharedArrayBuffer.

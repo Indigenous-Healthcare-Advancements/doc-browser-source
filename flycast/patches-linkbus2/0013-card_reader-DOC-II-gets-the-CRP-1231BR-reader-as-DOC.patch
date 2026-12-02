@@ -1,0 +1,32 @@
+From f1f403f01db8e5711bd9ed1c11eb0bae51136eea Mon Sep 17 00:00:00 2001
+From: John R Reeves III <johnreevesiii@outlook.com>
+Date: Tue, 1 Dec 2026 06:54:50 -0800
+Subject: [PATCH] card_reader: DOC II gets the CRP-1231BR reader, as DOC WE
+ does
+
+Derby Owners Club II (game id " DERBY OWNERS CLUB II-----------") talks
+to the CRP-1231BR card reader/writer, the one DOC WE uses. derbyInit
+gave every Derby game but WE the CRP-1231LR, so a DOC II seat stayed on
+its card initialising message for good. With the BR reader the seats
+pass card init and reach the attract screen (lab, four seats linked
+under tag 6, doc-ops #1472). Every other game keeps the reader it had:
+WE the BR, every other game id the LR.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MGX7KMEfqCf9PhCQoKWA2z
+---
+ core/hw/naomi/card_reader.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/core/hw/naomi/card_reader.cpp b/core/hw/naomi/card_reader.cpp
+index d199da4f3..0cb787dc5 100644
+--- a/core/hw/naomi/card_reader.cpp
++++ b/core/hw/naomi/card_reader.cpp
+@@ -665,3 +665,3 @@ void derbyInit()
+ 	term();
+-	if (settings.content.gameId == " DERBY OWNERS CLUB WE ---------")
++	if (settings.content.gameId == " DERBY OWNERS CLUB WE ---------" || settings.content.gameId == " DERBY OWNERS CLUB II-----------")
+ 		cardReader = std::make_unique<DerbyBRCardReader>();
+-- 
+2.56.0.windows.3
+
