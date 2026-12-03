@@ -18,38 +18,66 @@
 // And the cap signal, closing or not (section 3): eject_after_race: true on
 // the race_enter reply and the heartbeat reply.
 
-// G and H (section 5, the proposed policy values). closing_until from the
-// reply is the only clock (section 5, "closing_until is the only clock"); these
-// are used only when a reply names no closing_until.
+// G and H (section 5). closing_until from the reply is the only clock (section 5, "closing_until is the only clock");
+// these are used only when a reply names no closing_until. G is per family (closeBudget below): 30 s on every release
+// but the Japanese ones (what the live rooms run on), 90 s on a Japanese release (docs/seat-1d-plan.md section 11,
+// ruling 3, 2026-11-09: at least twice the measured 33 s post-race write), counted from the room server's result report.
 export const CLOSE_GRACE_S = 30;
+export const JP_CLOSE_GRACE_S = 90;
 export const INSERTED_HOLD_S = 600;
-// The eject save (section 4), on DOC '99: "0. Read the slot. ... 1. Otherwise,
-// press CARD and poll the slot every 0.5 s, for up to 10 s. ... 3. Before
-// posting, persist the ejected bytes ... 4. Post the room write ... 5. Then
-// close." Its time budget, from the doc's numbers and the seat's own steps:
-export const CARD_POLL_MS = 500; // "poll the slot every 0.5 s"
-export const CARD_POLL_TIMEOUT_MS = 10000; // "for up to 10 s"
-// One frame: one card_reader::insertCard call, as standalone flycast makes per
-// press (libretro calls it on every held frame of JOYPAD_L). Conductor
-// ruling; lab run 4 tries a 6-frame hold as its case 2, for comparison only.
-export const CARD_PRESS_FRAMES = 1;
+// THE JAPANESE ROOM RELEASES (the editions.js family 'jp' as room releases): their seats never press CARD, their
+// game writes the card after every race it entered, and their lease may be L2 closing (doc-arcade
+// docs/rooms/jp-close-grace.md). The room server keys its closing hint and its eject on this list (manager.mjs). DOC
+// '99 (doc99) and DOC 2000 (doc2k, doc-ops #1471: its game writes the card after each race it entered, as DOC '99's).
+export const JP_ROOM_RELEASES = Object.freeze(['doc99', 'doc2k']);
+export const isJpRelease = (release) => JP_ROOM_RELEASES.includes(String(release || ''));
+// The save at a seat's end (section 4; section 11 for the Japanese games). No CARD is pressed on any game any more
+// (section 11 (b), checklist item 1: in this core the press reloads the card), so the save is the same on every
+// game: the board's last card look, the settle, the post.
 export const CARD_FINAL_MS = 12000; // leave(): the board's last card look (its timeout, mp-seat.js)
 export const LEAVE_SETTLE_MS = 300; // leave(): the last write reaches the link worker before the close
 export const POST_MS = 3000; // the write and the close over the reliable channel, and the room's post
-// The seat waits for the board's answer this long: the board's own 10 s poll
-// plus a second for the last frame and the message (mp-seat-eject.js).
-export const CARD_EJECT_WAIT_MS = CARD_POLL_TIMEOUT_MS + 1000;
-// The whole save, on DOC '99 (with the CARD press) and on Rev C (none: the
-// card file is present all along and each race has its own save).
-export const EJECT_SAVE_MS = CARD_EJECT_WAIT_MS + CARD_FINAL_MS + LEAVE_SETTLE_MS + POST_MS; // 26300
-export const REVC_SAVE_MS = CARD_FINAL_MS + LEAVE_SETTLE_MS + POST_MS; // 15300
-// The room page lets the seat do the save for at most the whole save, and
-// never past closing_until less a margin; the room server asks for the eject
-// at least the save plus that margin before closing_until (EJECT_LEAD_MS).
+export const SAVE_MS = CARD_FINAL_MS + LEAVE_SETTLE_MS + POST_MS; // 15300
+export const REVC_SAVE_MS = SAVE_MS; // the same save since the press went (kept for its readers)
+// Every release but the Japanese ones keeps the live rooms' budget (the integrator, 2026-11-30: one lane's change must
+// not move another game's behaviour): the save as it was budgeted with the old 11 s CARD wait, now slack.
+export const EJECT_SAVE_MS = SAVE_MS + 11000; // 26300
+// A Japanese game writes the card on its own about 33 to 39 s into PHASE 8 (the results) of every race the horse
+// entered (lab run 4, Part 2). Bounded here at 45 s: ruling 3's line, past which the background tab lab check makes
+// G twice the measured write.
+export const POST_RACE_WRITE_MS = 45000;
+// Section 11 (c), checklist items 4 and 7: a Japanese seat asked to leave with a race owed finishes that race, and
+// its post-race write is the save: the write's bound, then the save's own.
+export const FINISH_RACE_MS = POST_RACE_WRITE_MS + SAVE_MS; // 60300
+// The room page lets the seat do its save for at most the grace, and never past closing_until less a margin; with a
+// race still running the room server asks for the eject at its result, or at the latest the lead before
+// closing_until (ejectDue). Every release but the Japanese ones: the grace is the save, the lead the save and the
+// margin (the live numbers). A Japanese release: the grace runs to closing_until less the margin (the seat's own bound
+// for its owed race: mp-seat.js finishRace), at most G less the margin, since the eject goes at the result and G
+// counts from it; the lead is the owed race's write, the save and the margin.
 export const DEADLINE_MARGIN_MS = 3000;
-export const EJECT_GRACE_MAX_MS = EJECT_SAVE_MS;
+export const EJECT_GRACE_MAX_MS = EJECT_SAVE_MS; // 26300
 export const EJECT_GRACE_MIN_MS = 2000;
 export const EJECT_LEAD_MS = EJECT_SAVE_MS + DEADLINE_MARGIN_MS; // 29300
+export const JP_EJECT_GRACE_MAX_MS = JP_CLOSE_GRACE_S * 1000 - DEADLINE_MARGIN_MS; // 87000
+export const JP_EJECT_LEAD_MS = FINISH_RACE_MS + DEADLINE_MARGIN_MS; // 63300
+// DOC 2000 (doc2k) writes later than DOC '99: lab L2 (doc-ops #1471, 2026-12-03) measured its post-race write 40.2 to
+// 47.2 s into PHASE 8 (the race 5 write the latest, 46.7 and 47.2 s), past DOC '99's 45 s bound. Its own bound is 55 s
+// (about 8 s over the latest measured write); its G stays 90 s, which still holds the owed race, the save and the
+// margin. Every other release (DOC '99 included) keeps its numbers.
+export const DOC2K_POST_RACE_WRITE_MS = 55000;
+export const DOC2K_FINISH_RACE_MS = DOC2K_POST_RACE_WRITE_MS + SAVE_MS; // 70300
+export const DOC2K_EJECT_LEAD_MS = DOC2K_FINISH_RACE_MS + DEADLINE_MARGIN_MS; // 73300
+// THE BUDGETS BY FAMILY. graceS: G; saveMs: the seat's drain bound from its end (mp-seat.js ejectDrain, which keeps
+// its own floor); ejectGraceMaxMs and ejectLeadMs as above. DOC 2000 (doc2k) is a Japanese release with its own
+// later post-race write (DOC2K_EJECT_LEAD_MS above): the Japanese budget with that lead.
+export const CLOSE_BUDGETS = Object.freeze({
+  other: Object.freeze({ graceS: CLOSE_GRACE_S, saveMs: EJECT_SAVE_MS, ejectGraceMaxMs: EJECT_GRACE_MAX_MS, ejectLeadMs: EJECT_LEAD_MS }),
+  jp: Object.freeze({ graceS: JP_CLOSE_GRACE_S, saveMs: SAVE_MS, ejectGraceMaxMs: JP_EJECT_GRACE_MAX_MS, ejectLeadMs: JP_EJECT_LEAD_MS }),
+  doc2k: Object.freeze({ graceS: JP_CLOSE_GRACE_S, saveMs: SAVE_MS, ejectGraceMaxMs: JP_EJECT_GRACE_MAX_MS, ejectLeadMs: DOC2K_EJECT_LEAD_MS }),
+});
+// A room release's budget (unknown or absent: every other release's, the live numbers).
+export const closeBudget = (release) => (String(release || '') === 'doc2k' ? CLOSE_BUDGETS.doc2k : isJpRelease(release) ? CLOSE_BUDGETS.jp : CLOSE_BUDGETS.other);
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const at = (v) => {
@@ -65,7 +93,7 @@ const at = (v) => {
 // section 5 table when the reply names none: 'closing_at + G' (no race
 // running) or 'closing_at + H' (a race running: entered, no result). Without
 // closing_at the table starts from nowMs.
-export function closingFromReply(body, { nowMs = Date.now(), raceRunning = false } = {}) {
+export function closingFromReply(body, { nowMs = Date.now(), raceRunning = false, release = null } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   const closing = body.closing === true || body.error === 'closing' || body.code === 'closing';
   if (!closing) return null;
@@ -79,7 +107,7 @@ export function closingFromReply(body, { nowMs = Date.now(), raceRunning = false
   let untilMs = given;
   let clock = 'closing_until';
   if (untilMs === null) {
-    untilMs = (atMs ?? nowMs) + (running ? INSERTED_HOLD_S : CLOSE_GRACE_S) * 1000;
+    untilMs = (atMs ?? nowMs) + (running ? INSERTED_HOLD_S : closeBudget(release).graceS) * 1000;
     clock = running ? 'closing_at + H' : 'closing_at + G';
   }
   return { untilMs, atMs, reason, raceNonce, raceRunning: running, doNotEnter: body.do_not_enter === true, already: body.already === true, clock };
@@ -113,41 +141,49 @@ export function mergeClosing(prev, next) {
 
 // The running race's result arrived while closing (section 5 table, row 3):
 // closing_until = least(closing_at + H, now + G), unless the result reply
-// itself names closing_until (then that, through mergeClosing).
-export function afterResult(c, nowMs) {
+// itself names closing_until (then that, through mergeClosing). G is the
+// release's (closeBudget).
+export function afterResult(c, nowMs, release = null) {
   if (!c) return c;
   const hold = c.atMs !== null && c.atMs !== undefined ? c.atMs + INSERTED_HOLD_S * 1000 : c.untilMs;
-  return { ...c, untilMs: Math.min(hold, nowMs + CLOSE_GRACE_S * 1000), raceRunning: false, clock: c.clock === 'closing_until' ? 'least(closing_at + H, result + G)' : c.clock };
+  return { ...c, untilMs: Math.min(hold, nowMs + closeBudget(release).graceS * 1000), raceRunning: false, clock: c.clock === 'closing_until' ? 'least(closing_at + H, result + G)' : c.clock };
 }
 
-// When the seat must be ejected. The card cannot come out while a race runs
-// (JP ignores CARD then, section 1), so with a race running the eject waits
-// for its result, or until closing_until less the eject lead, whichever is
-// first; with none it is now. ejectNow (L1's closed: the lease is closed
-// already, nothing waits for a save) is at once.
-export function ejectDue(c, { raceRunning, nowMs }) {
+// When the seat must be ejected. With a race running the eject waits for its
+// result (the race's post-race write is the save, section 11 (c)), or until
+// closing_until less the eject lead, whichever is first; with none it is now.
+// ejectNow (L1's closed: the lease is closed already, nothing waits for a
+// save) is at once. The lead is the release's (closeBudget).
+export function ejectDue(c, { raceRunning, nowMs, release = null }) {
   if (!c) return false;
   if (c.ejectNow) return true;
   if (!raceRunning) return true;
-  return nowMs >= c.untilMs - EJECT_LEAD_MS;
+  return nowMs >= c.untilMs - closeBudget(release).ejectLeadMs;
 }
 
-// How long the room page lets the seat do its own eject save before it ends
-// the seat itself (the eject without the seat's help).
-export function ejectGraceMs(c, nowMs) {
-  const left = c ? c.untilMs - nowMs - DEADLINE_MARGIN_MS : EJECT_GRACE_MAX_MS;
-  return Math.max(EJECT_GRACE_MIN_MS, Math.min(EJECT_GRACE_MAX_MS, Math.floor(left)));
+// How long the room page lets the seat do its own save before it ends the
+// seat itself: to closing_until less the margin (a Japanese seat finishes its
+// owed race first, mp-seat.js finishRace), within the grace's bounds. With no
+// closing (the cap's eject after race), the whole grace. The bounds are the
+// release's (closeBudget).
+export function ejectGraceMs(c, nowMs, release = null) {
+  const max = closeBudget(release).ejectGraceMaxMs;
+  const left = c ? c.untilMs - nowMs - DEADLINE_MARGIN_MS : max;
+  return Math.max(EJECT_GRACE_MIN_MS, Math.min(max, Math.floor(left)));
 }
 
 // Batch 1: the room seat's notice for a closing room or a last race (mp-seat.js showClosingNotice). c is the seat's
-// state.leaseClosing ({ until, reason, ejectAfterRace, closing } or null).
-export function closingNoticeText(c, fmt = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) {
+// state.leaseClosing ({ until, reason, ejectAfterRace, closing } or null). jp: a Japanese seat, whose cap signal
+// alone says nothing to the member: its horse stays in after the stint cap (docs/plans 01-doc99 decision 5, approved:
+// the post-race card is saved by the game's own write and the same horse goes on, as a cabinet's eject then insert),
+// so "your card comes out" would not be true.
+export function closingNoticeText(c, fmt = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), { jp = false } = {}) {
   if (!c) return '';
   if (c.closing) {
     const t = c.until ? Date.parse(c.until) : NaN;
     return `This room is closing${Number.isFinite(t) ? ` at ${fmt(t)}` : ' soon'}. Finish your race; your card is saved and you go back to the rooms.`;
   }
-  if (c.ejectAfterRace) return 'This is your last race on this seat. Your card comes out and is saved after it.';
+  if (c.ejectAfterRace && !jp) return 'This is your last race on this seat. Your card comes out and is saved after it.';
   return '';
 }
 

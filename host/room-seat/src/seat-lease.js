@@ -226,7 +226,7 @@ export function createSeatLease({
       const n = typeof b.race_nonce === 'string' ? b.race_nonce.toLowerCase() : '';
       const e = typeof b.entry_sha === 'string' ? b.entry_sha.toLowerCase() : '';
       facts = { race_nonce: HEX64.test(n) ? n : null, entry_sha: HEX64.test(e) ? e : null, at: lastOk };
-      const c = closingFromReply(b, { nowMs: serverNow(handoff, now()) });
+      const c = closingFromReply(b, { nowMs: serverNow(handoff, now()), release: handoff.release });
       if (c) closing = { untilMs: c.untilMs, clock: c.clock, reason: c.reason };
       try { onReply(b); } catch { /* the page's */ }
       if (!live()) return;
@@ -279,6 +279,37 @@ export function createSeatLease({
       const code = typeof body.code === 'string' ? body.code : typeof body.error === 'string' && /^[a-z_]{1,32}$/.test(body.error) ? body.error : null;
       stats.closeStatus = r.network ? 0 : r.status;
       return { ok: !r.network && r.status >= 200 && r.status < 300, status: stats.closeStatus, code };
+    },
+    /**
+     * The close of a Japanese seat's leave with a race owed (docs/seat-1d-plan.md section 11 (c); doc-arcade
+     * /api/room/lease, L2: a close with something owed enters closing, which holds the slot for this member only, and
+     * answers closing and closing_until; a close while closing changes nothing and answers the same). Unlike close(),
+     * a reply that says closing keeps the beat going (a healthy closing lease keeps beating, for its race's nonce,
+     * until the route's 410), and its closing_until becomes the bound of timeLeft(), so the post-race save may post
+     * through closing (the lease stays alive through closing). A 2xx with no closing ended the lease at once (nothing
+     * was owed after all): the beat stops, as close() stops it. No answer, or a refusal: nothing changed on the
+     * lease, the beat goes on, and the page's later close() may still go. The same once-per-page guard as close().
+     * { ok, status, code, closing: { untilMs (the servers' clock), clock, reason } or null }.
+     */
+    async closeOwed() {
+      if (state === 'ended' || state === 'new' || stats.closeSent) return { ok: false, status: 0, code: 'not open', closing: null };
+      stats.closeSent = true;
+      const ask = { action: 'close', lease_id: handoff.lease_id };
+      let r = await post(timeoutMs, ask, { keepalive: true });
+      if (r.network && !r.timeout) r = await post(timeoutMs, ask, { keepalive: true });
+      const body = r && r.body ? r.body : {};
+      const code = typeof body.code === 'string' ? body.code : typeof body.error === 'string' && /^[a-z_]{1,32}$/.test(body.error) ? body.error : null;
+      stats.closeStatus = r.network ? 0 : r.status;
+      const ok = !r.network && r.status >= 200 && r.status < 300 && body.ok !== false;
+      if (!ok) { stats.closeSent = false; return { ok: false, status: stats.closeStatus, code, closing: null }; }
+      const c = closingFromReply(body, { nowMs: serverNow(handoff, now()), raceRunning: true, release: handoff.release });
+      if (c) {
+        // A closing lease is never extended: an earlier deadline (a beat's) is kept.
+        if (!closing || c.untilMs < closing.untilMs) closing = { untilMs: c.untilMs, clock: c.clock, reason: c.reason };
+        return { ok: true, status: stats.closeStatus, code, closing: { ...closing } };
+      }
+      if (state === 'beating') { state = 'stopped'; if (timer !== null) { clearTimer(timer); timer = null; } }
+      return { ok: true, status: stats.closeStatus, code, closing: null };
     },
     /**
      * Check the card out (once per page load, before the board boots):

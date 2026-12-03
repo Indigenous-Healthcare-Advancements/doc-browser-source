@@ -35,14 +35,34 @@ export const REVC_WATCH = Object.freeze([['scene', 0x0C21A0F0], ['state', 0x0C21
 export const J99_PHASE_WORD = 0x0C211078;
 export const J99_STATE_WORD = 0x0C21109C;
 export const J99_WATCH = Object.freeze([['state', J99_STATE_WORD], ['phase', J99_PHASE_WORD]]);
+// THE RACE FLAG FROM PHASE (doc-ops #1470): a game whose watch has no race_on word (DOC '99) takes its seat's race
+// flag from PHASE instead: on while PHASE is 5 to 7 (in the race), off otherwise. Entered is then read from STATE at
+// the flag's rise, as Rev C's (mp-seat-auto.js countWatch). null: the game has its own race_on word, or none pinned.
+// DOC 2000 (derbyo2k, doc-ops #1471) has no race_on word either. Its PHASE was logged by the master in labs L3 and
+// l4-8 (Smolcomp, 2026-12-01, 65 race cycles at 8 seats): every cycle ran 0, 1 (lobby, about 17 s), 5 (the starter,
+// about 25 s), 6 (about 2 s), 7 (the race), 8 (results, about 17 s), then 0, with no other value. So the same 5 to 7
+// is its race. Entered is read from STATE at the rise as for DOC '99; DOC 2000's STATE values at a member seat are
+// still to be seen in lab L5 (the fillers-only labs had no member seat).
+export const RACE_PHASES = Object.freeze({
+  [DOC99_GAME]: Object.freeze({ from: 5, to: 7 }),
+  [DOC2K_GAME]: Object.freeze({ from: 5, to: 7 }),
+});
+export const racePhasesFor = (game) => { const g = String(game || '').toLowerCase(); return Object.hasOwn(RACE_PHASES, g) ? RACE_PHASES[g] : null; };
 // The watch for a game file name: DOC '99's own, else Rev C's (the other
 // editions keep today's lab behaviour until their words are pinned).
 // Rev D (derbyocw): the same words as Rev C, moved (the project's link timing boundary notes and
 // ram_map.json): every game word sits 0x2DCC above Rev C's, the RX bases 0x3410 above. Rev C's own words read 0 on
-// Rev D (EDITION_PORTS_REVD_CORE.md), so it must have its own table. Only PHASE and STATE (and the entry words below).
+// Rev D (EDITION_PORTS_REVD_CORE.md), so it must have its own table.
 export const REVD_PHASE_WORD = 0x0C21D050;
 export const REVD_STATE_WORD = 0x0C21D074;
-export const REVD_WATCH = Object.freeze([['state', REVD_STATE_WORD], ['phase', REVD_PHASE_WORD]]);
+// Rev D's seat words (doc-ops #1469, 2026-11-30): the rest of Rev C's list, each moved as Rev D's code moved it. Static,
+// by code context: every program literal that names the Rev C word, matched to Rev D's program by the instructions
+// around it, gave one Rev D word (a04 ram_map.json gives the same; votes in the lab notes, ver-revd-1130). race_on
+// moves by 0x3418, not 0x3410: the table it sits in grew. To be confirmed in lab P1 (race_on and done_mask over
+// races, station the ring node). Not watched on Rev D: rec_104 (its move is not one word) and quiz_c44 (DOC Home's
+// Rev C tester only). The seat page reads race_on, done_mask, station and scene (mp-seat-auto.js countWatch).
+export const REVD_WATCH = Object.freeze([['scene', 0x0C21CEBC], ['state', REVD_STATE_WORD], ['role', 0x0C21CF00], ['race_on', 0x0C3C46D0],
+  ['recv_state', 0x0C21D078], ['phase', REVD_PHASE_WORD], ['done_mask', 0x0C21D044], ['station', 0x0C21CF10]]);
 // DOC 2000 (derbyo2k), found statically 2026-11-13 (Claude): in each game's program ROM (ic22) the PHASE and STATE
 // words are the pair of literals 0x24 apart referenced ~30 and ~23 times; that rule picks Rev C's, Rev D's and
 // DOC '99's known words first, and in DOC 2000 gives one pair. Its entry and slot_sel words (PHASE + 0x294 and
@@ -56,23 +76,63 @@ export function gameWatchFor(game) {
   const g = String(game || '').toLowerCase();
   return g === DOC99_GAME ? J99_WATCH : g === REVD_GAME ? REVD_WATCH : g === DOC2K_GAME ? J2K_WATCH : REVC_WATCH;
 }
+// THE GAME'S LINK WATCHDOG, per game (lb-board-worker.js msg.netWatch, a seat's board and the room's): netErr is the
+// NETWORK ERROR flag (the link library's poll result: 1 after more than 32 polls with an unchanged comm packet
+// number, the game blinks NETWORK ERROR and goes on), wdCount that poll count (the project's link timing decode,
+// a04 first pass). A seat's net_err feeds the room's lost-network rule (room-closing.js), so a wrong word here can
+// remove a seat: no game reads another game's words.
+// Rev D: the same poll, moved (doc-ops #1469: static, by code context, the flag 0x3410 above Rev C's as a04
+// ram_map.json has it, the count 0x33B8 above). Proof (lab P1): the flag stays 0 through races and goes to 1 when
+// the link goes silent.
+// DOC '99 (doc-ops #1470): never Rev C's address (another word sits there). Its flag was found statically 2026-11-30
+// (tools/rom-words.mjs code, Rev C as the reference: both Rev C sites that load the flag match DOC '99 code that loads
+// 0x0C3AC948, 21 and 4 votes; it is 0x8AC below DOC '99's RX base as Rev C's is 0x8B0 below its own); lab P1 sights
+// it. Its poll count has no literal to match: wdCount null (not read, no wd_max).
+// DOC 2000 (derbyo2k, doc-ops #1471): its own flag, found statically 2026-11-30 (tools/rom-words.mjs code, Rev C as the
+// reference; research/doc2000-rooms/R2-race-words.md): both Rev C sites that load the flag match DOC 2000 code that
+// loads 0x0C3C4484 (10 and 23 votes), and the literal counts beside it line up at Rev C's plus 0xCD3C (the RX bases
+// sit at plus 0xCD38). Lab L1 sights it. Its poll count is reached through a base pointer in both games, so there is
+// no literal to match: wdCount null (not read, no wd_max).
+export const NET_WORDS = Object.freeze({
+  [REVC_GAME]: Object.freeze({ netErr: 0x0C3B7748, wdCount: 0x0C40A1B8 }),
+  [REVD_GAME]: Object.freeze({ netErr: 0x0C3BAB58, wdCount: 0x0C40D570 }),
+  [DOC99_GAME]: Object.freeze({ netErr: 0x0C3AC948, wdCount: null }),
+  [DOC2K_GAME]: Object.freeze({ netErr: 0x0C3C4484, wdCount: null }),
+});
+export function netWordsFor(game) {
+  const g = String(game || '').toLowerCase();
+  return Object.hasOwn(NET_WORDS, g) ? NET_WORDS[g] : NET_WORDS[REVC_GAME];
+}
+export const hasNetWords = (game) => Object.hasOwn(NET_WORDS, String(game || '').toLowerCase());
 // The entry latch words per game: entry, slot_sel, and the RX base of the 816-byte (4 seats) and 576-byte (8 seats)
-// paths. Not known for DOC '99 (another layout).
+// paths. A row may also give its own station strides (s4, s8; default 816 and 576), entry null (no entry mask word
+// known: the latch's mask is then null) and rec0 (the first runner record's offset in a station's slot, default 96;
+// null: not known, so no owner words).
+// DOC '99 (derbyoc), its own layout, found statically 2026-11-30 (tools/rom-words.mjs code, Rev C as the reference;
+// doc-ops research/doc99-word-map-2026-11-30.md): slot_sel 0x0C210F38; the 4-seat RX base 0x0C3AD1F4 with a station
+// stride of 820 (0x334, 4 bytes more than Rev C's) and the 8-seat base 0x0C3AF10C with a stride of 580 (0x244). The
+// STATE byte is +43 of a station's slot, as on Rev C: lab runs 3 and 4 (2026-11-08) read it there on stations 1 to 4
+// (a carded seat 6 and 7 at registration and 8 at the master's STATE 2 edge of the race it entered; 3 at the edge of a
+// race it did not). No entry mask word is known, and where the runner records sit in the 820-byte slot is not either.
 const ENTRY_WORDS = Object.freeze({
   [REVC_GAME]: Object.freeze({ entry: 0x0C21A518, slotSel: 0x0C21A138, rx4: 0x0C3B7FF8, rx8: 0x0C3B9EE8 }),
   [REVD_GAME]: Object.freeze({ entry: 0x0C21D2E4, slotSel: 0x0C21CF04, rx4: 0x0C3BB408, rx8: 0x0C3BD2F8 }),
   [DOC2K_GAME]: Object.freeze({ entry: 0x0C2284B8, slotSel: 0x0C2280D8, rx4: 0x0C3C4D30, rx8: 0x0C3C6C20 }),
+  [DOC99_GAME]: Object.freeze({ entry: null, slotSel: 0x0C210F38, rx4: 0x0C3AD1F4, rx8: 0x0C3AF10C, s4: 820, s8: 580, rec0: null }),
 });
+const strideOf = (w, seats) => (seats === 8 ? w.s8 ?? 576 : w.s4 ?? 816);
 export const hasEntryWatch = (game) => Object.hasOwn(ENTRY_WORDS, String(game || '').toLowerCase());
+
 export const ENTERED_STATE = 6;
 export const MASTER_BUILD_STATE = 2;
 
 // The extra board0 watch words for a room of `seats` (4: the 816-byte RX
-// path; 8: the 576-byte path, selector 0x0C21A138), Rev C's or Rev D's.
+// path; 8: the 576-byte path, selector 0x0C21A138), Rev C's or Rev D's;
+// a game with its own strides (DOC '99: 820 and 580) uses them.
 export function entryWatchFor(seats, game = REVC_GAME) {
   const w = ENTRY_WORDS[String(game || '').toLowerCase()] || ENTRY_WORDS[REVC_GAME];
-  const [base, size] = seats === 8 ? [w.rx8, 576] : [w.rx4, 816];
-  const out = [['entry', w.entry], ['slot_sel', w.slotSel]];
+  const [base, size] = [seats === 8 ? w.rx8 : w.rx4, strideOf(w, seats)];
+  const out = [...(w.entry === null ? [] : [['entry', w.entry]]), ['slot_sel', w.slotSel]];
   for (let k = 1; k <= seats; k++) out.push([`rx${k}`, base + size * k + 40]);
   return out;
 }
@@ -90,8 +150,11 @@ export const OWNER_RECORDS_8 = Object.freeze([2, 2, 2, 2, 1, 1, 1, 1]);
 export function ownerWatchFor(seats, game = REVC_GAME) {
   const w = ENTRY_WORDS[String(game || '').toLowerCase()];
   if (!w || (seats !== 4 && seats !== 8)) return [];
+  // A game whose record offset is not known (DOC '99) watches no owner words.
+  const rec0 = w.rec0 === undefined ? 96 : w.rec0;
+  if (rec0 === null) return [];
   const out = [];
-  for (let k = 1; k <= seats; k++) for (let j = 0; j < (seats === 8 ? OWNER_RECORDS_8[k - 1] : OWNER_RECORDS); j++) out.push([`own${k}_${j}`, (seats === 8 ? w.rx8 + 576 * k : w.rx4 + 816 * k) + 96 + 240 * j + 76]);
+  for (let k = 1; k <= seats; k++) for (let j = 0; j < (seats === 8 ? OWNER_RECORDS_8[k - 1] : OWNER_RECORDS); j++) out.push([`own${k}_${j}`, (seats === 8 ? w.rx8 : w.rx4) + strideOf(w, seats) * k + rec0 + 240 * j + 76]);
   return out;
 }
 export const ownerOf = (word) => ({ controller: word & 0xff, lane: (word >>> 8) & 0xff, finish: (word >>> 16) & 0xff });

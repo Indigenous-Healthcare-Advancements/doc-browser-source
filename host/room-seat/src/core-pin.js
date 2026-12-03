@@ -37,13 +37,17 @@ export const CORE_WASM_FILE = 'flycast_libretro.wasm';
  * js d7bd2e87... wasm 6b4022ed... (web-2026.11.05-1).
  * editions: the registry ids a room seat may load this core for. B73 (release revcb2, doc-ops #1456) is on the list
  * with the same core: it links under B's tag 2, which this core already takes, and its session tag comes from its
- * own built image. The list changed, the core did not.
+ * own built image. The list changed, the core did not. RD (release revd, Rev D, doc-ops #1469) is on it the same way:
+ * this core's linkbus already takes Rev D's tag 5 (b3e207a43, "linkbus: accept the J99 (3), J2K (4) and RD (5)
+ * edition tags"), and Rev D runs its own stock files (derbyocw.zip), as DOC '99 does. J2K (release doc2k, DOC 2000,
+ * doc-ops #1471) is on it the same way: the same linkbus takes its tag 4, it runs its own stock files (derbyo2k.zip),
+ * and labs l4-4 and l4-8 ran DOC 2000 rooms of 4 and 8 seats on this core (field-map.js PROVED_ON tag 4).
  */
 export const SHIPPED_CORE = Object.freeze({
   core: '9f61211c3',
   js: '2d86310335f8d720725945cf60b3574722892e7728a4362ef2406b4070bd21cb',
   wasm: '2cee5239ac556e69c451ced2ed55de28e3dfd2941a8d654431dbca751fc752f4',
-  editions: Object.freeze(['A', 'B', 'B73', 'J99']),
+  editions: Object.freeze(['A', 'B', 'B73', 'J99', 'J2K', 'RD']),
 });
 
 export async function sha256Hex(subtle, bytes) {
@@ -55,11 +59,12 @@ export async function sha256Hex(subtle, bytes) {
 
 /**
  * The edition a room seat of this release runs: 'A' (revc), 'J99' (doc99), 'B' (revcb, the three-fix Rev C
- * Rebalanced) or 'B73' (revcb2, the final D-073 Rebalanced, doc-ops #1456), or null. B and B73 are built in page
- * memory from the stock Rev C files, each from its own recipe (edition-b.js specFor).
+ * Rebalanced), 'B73' (revcb2, the final D-073 Rebalanced, doc-ops #1456), 'RD' (revd, Rev D, doc-ops #1469) or 'J2K'
+ * (doc2k, DOC 2000, doc-ops #1471), or null. B and B73 are built in page memory from the stock Rev C files, each from
+ * its own recipe (edition-b.js specFor); RD and J2K run their own stock files.
  */
 export function releaseEdition(release) {
-  return release === 'revc' ? 'A' : release === 'doc99' ? 'J99' : release === 'revcb' ? 'B' : release === 'revcb2' ? 'B73' : null;
+  return release === 'revc' ? 'A' : release === 'doc99' ? 'J99' : release === 'revcb' ? 'B' : release === 'revcb2' ? 'B73' : release === 'revd' ? 'RD' : release === 'doc2k' ? 'J2K' : null;
 }
 
 /**
@@ -82,16 +87,16 @@ export function linkTagEdition(tag, release = null) {
  * the release's own.
  */
 export function seatEdition(release, settings) {
-  const want = release === 'revc' || release === 'revcb' || release === 'revcb2' ? 'drbyocwc' : release === 'doc99' ? 'derbyoc' : null;
+  const want = release === 'revc' || release === 'revcb' || release === 'revcb2' ? 'drbyocwc' : release === 'doc99' ? 'derbyoc' : release === 'revd' ? 'derbyocw' : release === 'doc2k' ? 'derbyo2k' : null;
   if (!want) return { refused: 'release' };
   if (!settings || typeof settings !== 'object') return { refused: 'settings' };
   const def = linkTagEdition(settings.edition, release);
   if (!def) return { refused: 'edition' };
   if (def.release !== want) return { refused: 'edition' };
   if (settings.game !== `${want}.zip`) return { refused: 'game' };
-  // The release names its edition: revc and doc99 run stock files; revcb (B) and revcb2 (B73) are Rev C Rebalanced,
-  // built in page memory from the stock Rev C files, each from its own recipe (edition-b.js; the seat checks the
-  // rebuilt image against the room's session tag, which is what keeps a B room and a B73 room apart).
+  // The release names its edition: revc, doc99, revd and doc2k run stock files; revcb (B) and revcb2 (B73) are Rev C
+  // Rebalanced, built in page memory from the stock Rev C files, each from its own recipe (edition-b.js; the seat
+  // checks the rebuilt image against the room's session tag, which is what keeps a B room and a B73 room apart).
   if (def.id !== releaseEdition(release)) return { refused: 'build' };
   return { edition: def.id };
 }

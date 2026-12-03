@@ -63,7 +63,13 @@ export function createAutoLeave({ seconds, race }) {
 import { ENTERED_STATE } from './mp-entry-watch.js';
 
 export const stateOf = (v) => (Number.isInteger(v) ? v & 0xff : null);
-export const newWatchCounts = () => ({ scene: null, races: 0, netErr: 0, netErrOn: 0, state: null, raceOn: 0, entries: 0, entered: false, station: null });
+// racePhases (mp-entry-watch.js racePhasesFor): a game with no race_on word (DOC '99) takes its race flag from PHASE.
+export const newWatchCounts = (racePhases = null) => ({ scene: null, races: 0, netErr: 0, netErrOn: 0, state: null, raceOn: 0, entries: 0, entered: false, station: null, ...(racePhases ? { racePhases } : {}) });
+function setRaceOn(c, on) {
+  if (on && !c.raceOn) { c.entered = (c.state ?? 0) >= ENTERED_STATE; if (c.entered) c.entries++; }
+  if (!on) c.entered = false;
+  c.raceOn = on;
+}
 export function countWatch(c, w) {
   if (w[1] === 'scene') c.scene = w[2];
   else if (w[1] === 'done_mask' && w[2] === 4095) c.races++;
@@ -72,12 +78,10 @@ export function countWatch(c, w) {
   // The station id (expected to equal the ring node id, 1..4 or 1..8) is
   // the low byte of the word.
   else if (w[1] === 'station') c.station = Number.isInteger(w[2]) ? w[2] & 0xff : null;
-  else if (w[1] === 'race_on') {
-    const on = w[2] !== 0 ? 1 : 0;
-    if (on && !c.raceOn) { c.entered = (c.state ?? 0) >= ENTERED_STATE; if (c.entered) c.entries++; }
-    if (!on) c.entered = false;
-    c.raceOn = on;
-  }
+  else if (w[1] === 'race_on') setRaceOn(c, w[2] !== 0 ? 1 : 0);
+  // DOC '99: PHASE 5 to 7 is the race. The watch lists STATE before PHASE, so a STATE change in the same frame is
+  // already counted when the flag rises.
+  else if (w[1] === 'phase' && c.racePhases) setRaceOn(c, Number.isInteger(w[2]) && w[2] >= c.racePhases.from && w[2] <= c.racePhases.to ? 1 : 0);
   return c;
 }
 
@@ -85,6 +89,8 @@ export function countWatch(c, w) {
 export function seatReportOf(state, pageErrors) {
   const b = state.board;
   const smp = b.samples.length ? b.samples[b.samples.length - 1] : null;
+  // b.counts is made once per page (mp-seat.js) and always exists; the full scan is a fallback that names no race
+  // phases, so it would count no DOC '99 race. Any later reset of b.counts must keep its racePhases.
   const c = b.counts || b.watch.reduce(countWatch, newWatchCounts());
   return {
     phase: state.phase, f: smp ? smp.f : 0, comm2: smp && smp.status ? smp.status.comm2 : null, scene: c.scene, races: c.races,

@@ -50,8 +50,10 @@ export async function memberHash(subtle, memberId) {
 }
 
 // The editions each release's stash entry may name (revcb: Rev C Rebalanced, which only the home seat runs; revcb2:
-// the final Rebalanced, B73 only, so a stash entry made by a B seat is never a revcb2 late save and the reverse).
-const RELEASE_EDITIONS = Object.freeze({ revc: Object.freeze(['A', 'B']), doc99: Object.freeze(['J99']), revcb: Object.freeze(['B']), revcb2: Object.freeze(['B73']) });
+// the final Rebalanced, B73 only, so a stash entry made by a B seat is never a revcb2 late save and the reverse; revd:
+// Rev D, RD only, doc-ops #1469: Rev C and Rev D cards are the same bytes, so the edition keeps a late save apart; doc2k:
+// DOC 2000, J2K only, doc-ops #1471).
+const RELEASE_EDITIONS = Object.freeze({ revc: Object.freeze(['A', 'B']), doc99: Object.freeze(['J99']), revcb: Object.freeze(['B']), revcb2: Object.freeze(['B73']), revd: Object.freeze(['RD']), doc2k: Object.freeze(['J2K']) });
 
 /**
  * An entry, checked and copied (only its own fields), or null. `now` bounds
