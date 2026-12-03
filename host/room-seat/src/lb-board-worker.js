@@ -23,11 +23,16 @@ import { checkGameFiles, boardCheckEdition, takeBoardRecipe } from './game-check
 import { FS_PATHS, DEFAULT_CORE_OPTIONS, mountRom } from './core-bridge.js';
 import { mountCard, createCardWatcher, prepareNewCard, swapCoreCard } from './card-store.js';
 import { NVMEM_BYTES, mountMemory, readCoreEeprom, sameBytes, createStableReader } from './room-nvmem.js';
-import { cardEjectSteps, CARD_PRESS_MASK } from './mp-seat-eject.js';
 import { AudioRing } from './audio-ring.js';
 import { syncHeaderOffset } from './race-pair.js';
 import { takeInputMask, readPaceClock, readSeatLate, createLateLatch, absNowMs } from './seat-feel.js';
 import { traceWrite } from './feel-trace.js';
+
+// The insert button on player 1's mask (NAOMI Button 6, race-rider BTN.insert; this core maps it to
+// card_reader::insertCard). Read here only to hear the reader's own 'card-in' event. The board never presses it for
+// the seat: on DOC '99 in this core a CARD press reloads the card instead of ejecting it (lab run 4), so the eject
+// press is gone (docs/seat-1d-plan.md section 11, checklist item 1).
+const CARD_INSERT_MASK = 1 << 10;
 
 // MB.inputMask (lb-lockstep.js) as an Int32 index: the port 0 mask of the latest frame, for a remote seat's input log.
 const MB_INPUT_MASK_WORD = 48 >> 2;
@@ -37,16 +42,15 @@ const MB_INPUT_MASK_WORD = 48 >> 2;
 // reported, as [frame, name, value].
 // M3 R-1 (msg.entryWatch): the room's master board0 also watches the
 // master entry words (mp-entry-watch.js), Rev C only.
-// LAB ONLY (net delay experiment, msg.netWatch): the game's link watchdog
-// (the project's link timing decode: NETWORK ERROR flag 0x0C3B7748,
-// set after more than 32 polls with an unchanged comm packet number; poll
-// count 0x0C40A1B8), Rev C addresses. net_err is watched like the words
-// above; the poll count is reported as its maximum per 60 frames (wd_max),
-// only when above 1.
-const NET_ERR = 0x0C3B7748;
-const WD_COUNT = 0x0C40A1B8;
+// msg.netWatch (the room's boards and a seat's): the game's link watchdog
+// (the project's link timing decode: the NETWORK ERROR flag, set after more
+// than 32 polls with an unchanged comm packet number, and the poll count),
+// per game (mp-entry-watch.js netWordsFor: Rev C's, Rev D's own, DOC '99's
+// own flag and no poll count). net_err is watched like the words above; the
+// poll count, where known, is reported as its maximum
+// per 60 frames (wd_max), only when above 1.
 
-import { hasEntryWatch, entryWatchFor, ownerWatchFor, gameWatchFor } from './mp-entry-watch.js';
+import { hasEntryWatch, entryWatchFor, ownerWatchFor, gameWatchFor, netWordsFor } from './mp-entry-watch.js';
 import { careWordsFor, createCareRecorder } from './care-recorder.js';
 import { hangPeekReply } from './mp-hang-dump.js';
 import { NET_STATUS } from './lb-net-layout.js';
@@ -68,17 +72,6 @@ let frameLoopOn = false;
 const logs = [];
 // Card seat (stable game): the card file watcher; its writes go to the page.
 let cardWatch = null;
-// L2 (mp-seat-eject.js): a CARD press the page asked for, held for its
-// frames on player 1's mask, beside the scripted presses and the live pad.
-let ejectPress = null;
-// The watcher's change count at the stint's last insert: 0 at the mount,
-// then changes() at each insert press this board sees (the input mask's
-// CARD bit rising, never the eject's own press), and at the page's
-// 'card-base' (the seat is seated): a write the game made at registration
-// (a new horse's card) is then not taken for the eject's write-back.
-let insertBase = 0;
-let insertHeld = false;
-let ejecting = false;
 // THE CARD'S GENERATION (the room seat's horse change, 'card-swap' below). A watcher reports every card write through
 // the writer it was made with, and a writer carries ITS generation for good: null for the card the board booted with
 // (the message then has no gen field, exactly as before any change), else the gen the page gave with the swap. So a
@@ -91,19 +84,16 @@ const cardWriter = (gen) => (b) => {
 };
 // 'card-swap' { bytes | null, gen, adopt? }: change the card in the reader between two frames (card-store.js
 // swapCoreCard has the order: the old watcher's last poll, the file, the new watcher). Refused, with nothing
-// changed, while an eject save is pressing, for a gen that is not a whole number above the current one, or for a
-// card of the wrong size. The answer comes after any card-write the last poll caused, so the page sees them in order.
+// changed, for a gen that is not a whole number above the current one, or for a card of the wrong size. The answer comes after any card-write the last poll caused, so the page sees them in order.
 function cardSwap(m) {
   const gen = m.gen;
   if (!Number.isSafeInteger(gen) || gen < 1 || (cardGen !== null && gen <= cardGen)) return { ok: false, gen: gen ?? null, why: 'bad gen' };
-  if (ejecting) return { ok: false, gen, why: 'busy' };
   if (!Module || !cfg) return { ok: false, gen, why: 'not started' };
   const bytes = m.bytes ? new Uint8Array(m.bytes) : null;
   let r;
   try { r = swapCoreCard(Module.FS, FS_PATHS.save, cfg.game, cardWatch, bytes, cardWriter(gen), { adopt: m.adopt === true && !bytes }); } catch (err) { return { ok: false, gen, why: String(err && err.message ? err.message : err).slice(0, 80) }; }
   cardWatch = r.watcher;
   cardGen = gen;
-  insertBase = 0; // the new card's stint starts here
   post('log', { text: `[board] card changed in the reader (gen ${gen}: ${bytes ? 'a card' : m.adopt === true ? 'the card the game wrote is kept' : 'no card'})` });
   return { ok: true, gen, lastChanged: r.lastChanged, removed: r.removed, card: !!bytes };
 }
@@ -518,7 +508,10 @@ async function runBoard() {
   const lab = msg.labWatch || null;
   // LAB ONLY (msg.ownerWatch, the room debug page): the master also watches each station's runner records.
   const ownerWatch = msg.ownerWatch && msg.boardId === 0 ? ownerWatchFor(msg.n - 1, msg.game) : [];
-  const baseWatch = [...gameWatchFor(msg.game), ...(msg.netWatch ? [['net_err', NET_ERR]] : []), ...entryWatch, ...ownerWatch];
+  const netWords = netWordsFor(msg.game);
+  // The poll count is read only where the game's is known (DOC '99: not; never another game's word).
+  const wdKnown = !!msg.netWatch && Number.isInteger(netWords.wdCount);
+  const baseWatch = [...gameWatchFor(msg.game), ...(msg.netWatch ? [['net_err', netWords.netErr]] : []), ...entryWatch, ...ownerWatch];
   const labWords = lab && lab.words ? checkLabWords(lab.words, [...baseWatch.map((w) => w[0]), 'wd_max']) : [];
   const watch = [...baseWatch, ...labWords];
   const labFrom = baseWatch.length;
@@ -584,13 +577,10 @@ async function runBoard() {
     let mask = 0;
     for (const [from, to, m] of presses) if (f >= from && f < to) mask |= m;
     if (live) mask |= takeInputMask(live, 0);
-    const insertNow = (mask & CARD_PRESS_MASK) !== 0;
-    if (insertNow && !insertHeld && cardWatch) insertBase = cardWatch.changes();
-    insertHeld = insertNow;
-    if (ejectPress && ejectPress.left > 0) { mask |= ejectPress.mask; ejectPress.left--; }
+    const insertNow = (mask & CARD_INSERT_MASK) !== 0;
     Module._shim_set_input(0, mask);
     if (vbI32) Atomics.store(vbI32, MB_INPUT_MASK_WORD, mask);
-    // The room seat hears the insert button's rising edge (insertNow: read before the eject save's own press is added).
+    // The room seat hears the insert button's rising edge.
     if (insertNow && !cardInHeld && msg.readerEvents) post('card-in', { f, ...(cardGen === null ? {} : { gen: cardGen }) });
     cardInHeld = insertNow;
     for (let p = 1; p < 4; p++) Module._shim_set_input(p, live ? takeInputMask(live, p) : 0);
@@ -688,8 +678,8 @@ async function runBoard() {
         post('telemetry', { f: n, vb: vbI32 ? Atomics.load(vbI32, 8) : null, words, still: mo.map((m) => m.still), jump: mo.map((m) => m.jump), moved: mo.map((m) => m.moved), edges: ed.map((e) => e.n) });
       }
     }
-    if (msg.netWatch) {
-      const wd = Module._shim_dbg_ram_word(WD_COUNT & 0x1ffffff) >>> 0;
+    if (wdKnown) {
+      const wd = Module._shim_dbg_ram_word(netWords.wdCount & 0x1ffffff) >>> 0;
       if (wd > wdMax) wdMax = wd;
       if (n % 60 === 0) { if (wdMax > 1) changes.push([n, 'wd_max', wdMax, vbI32 ? Atomics.load(vbI32, 8) : null]); wdMax = 0; }
     }
@@ -717,26 +707,6 @@ async function runBoard() {
   post('stopped', { status: linkStatus() });
 }
 
-// The eject save's slot steps 0 and 1 (mp-seat-eject.js cardEjectSteps).
-async function cardEject(m) {
-  if (ejecting) return { out: false, pressed: 0, why: 'busy' };
-  ejecting = true;
-  try {
-    const int = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
-    return await cardEjectSteps({
-      watcher: cardWatch,
-      // The stint's insert: the mount (0), or the last insert press seen; the
-      // game writes the card back only on its eject (jp-close-grace.md section 1).
-      insertBase,
-      press: (mask, left) => { ejectPress = { mask, left }; },
-      wait: (ms) => new Promise((r) => setTimeout(r, ms)),
-      now: () => performance.now(),
-      mask: int(m.mask, 1, 0xffff, 0), holdFrames: int(m.holdFrames, 1, 60, 1),
-      pollMs: int(m.pollMs, 50, 2000, 500), timeoutMs: int(m.timeoutMs, 0, 20000, 10000),
-    });
-  } finally { ejecting = false; ejectPress = null; }
-}
-
 self.onmessage = async (e) => {
   const m = e.data;
   try {
@@ -757,10 +727,10 @@ self.onmessage = async (e) => {
     } else if (m.type === 'card-swap') {
       post('card-swap', cardSwap(m));
     } else if (m.type === 'card-base') {
-      if (cardWatch) { cardWatch.poll(); insertBase = cardWatch.changes(); }
-      post('card-base', { base: insertBase });
-    } else if (m.type === 'card-eject') {
-      post('card-eject', await cardEject(m));
+      // The page's lab view at 'seated': the card writes seen so far. Nothing judges "card out" by it any more (the
+      // per-race-entry baseline is the page's, mp-seat-eject.js createRaceWatch).
+      if (cardWatch) cardWatch.poll();
+      post('card-base', { base: cardWatch ? cardWatch.changes() : 0 });
     } else if (m.type === 'nvmem-read') {
       // The room page asks for the battery memory (room-nvmem.js): taken by the frame loop, `after` frames on.
       if (memoryReader) memoryReader.request({ tag: m.tag ?? null, after: Number.isInteger(m.after) && m.after >= 0 && m.after <= 3600 ? m.after : undefined });

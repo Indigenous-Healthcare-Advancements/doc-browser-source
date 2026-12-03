@@ -44,7 +44,7 @@
 // game is in the middle of writing is never kept. Pure (no DOM, no clock): used by lb-board-worker.js, mp-room.js,
 // the room server (tools/room-server/nvmem-store.mjs) and the node tests. No memory bytes are logged anywhere.
 
-import { REVC_GAME } from './mp-entry-watch.js';
+import { REVC_GAME, REVD_GAME } from './mp-entry-watch.js';
 
 export const NVMEM_BYTES = 32768;
 export const EEPROM_BYTES = 128;
@@ -117,12 +117,14 @@ export function sameBytes(a, b) {
 }
 
 /**
- * The RAM word that holds the game's own race number, or null where it is not known (Rev C only). It counts races
- * over the calendar, six to a racing program (0 is the first program's 1R, 6 the second program's 1R); at a lobby it
- * names the race to come. Recorded with a save for the log only.
+ * The RAM word that holds the game's own race number, or null where it is not known (Rev C, and Rev D's, the same word
+ * moved 0x2DCC as its other game words: doc-ops #1469, static, by code context). It counts races over the calendar,
+ * six to a racing program (0 is the first program's 1R, 6 the second program's 1R); at a lobby it names the race to
+ * come. Recorded with a save for the log only.
  */
 export function gameRaceWordFor(game) {
-  return String(game || '').toLowerCase() === REVC_GAME ? 0x0C21A294 : null;
+  const g = String(game || '').toLowerCase();
+  return g === REVC_GAME ? 0x0C21A294 : g === REVD_GAME ? 0x0C21D060 : null;
 }
 
 /**

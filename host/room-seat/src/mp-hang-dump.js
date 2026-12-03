@@ -29,7 +29,7 @@
 // its step 1 runs. The board words come back from each board's worker between two frames (lb-board-worker.js
 // 'hang-peek'), so a filler that step 1 or step 2 reboots in that time gives no answer; the master is never rebooted
 // by the watchdog's steps 1 and 2, and it is the board the dump is for.
-import { REVC_GAME } from './mp-entry-watch.js';
+import { REVC_GAME, REVD_GAME } from './mp-entry-watch.js';
 
 // The words a board reads for a dump: Rev C (drbyocwc) addresses, each a status word of the game's own (SCENE and SUB
 // the scene and its sub scene, PHASE and STATE the room's race phase and link state, recv_state the master STATE a
@@ -37,8 +37,15 @@ import { REVC_GAME } from './mp-entry-watch.js';
 // page cannot ask a board for any other address.
 export const HANG_DUMP_WORDS = Object.freeze([['scene', 0x0C21A0F0], ['sub', 0x0C21A0F4], ['phase', 0x0C21A284], ['state', 0x0C21A2A8],
   ['recv_state', 0x0C21A2AC], ['net_err', 0x0C3B7748], ['entry', 0x0C21A518], ['nodes', 0x0C21A130], ['station', 0x0C21A144]]);
+// Rev D (derbyocw): the same nine words, moved (doc-ops #1469; static, by code context, as mp-entry-watch.js REVD_WATCH
+// and NET_WORDS): the game words 0x2DCC above Rev C's, NETWORK ERROR 0x3410 above.
+export const REVD_HANG_DUMP_WORDS = Object.freeze([['scene', 0x0C21CEBC], ['sub', 0x0C21CEC0], ['phase', 0x0C21D050], ['state', 0x0C21D074],
+  ['recv_state', 0x0C21D078], ['net_err', 0x0C3BAB58], ['entry', 0x0C21D2E4], ['nodes', 0x0C21CEFC], ['station', 0x0C21CF10]]);
 // Another game has other addresses: no words are read there (the program counter and the hashes still are).
-export const hangDumpWordsFor = (game) => (String(game || '').toLowerCase() === REVC_GAME ? HANG_DUMP_WORDS : []);
+export const hangDumpWordsFor = (game) => {
+  const g = String(game || '').toLowerCase();
+  return g === REVC_GAME ? HANG_DUMP_WORDS : g === REVD_GAME ? REVD_HANG_DUMP_WORDS : [];
+};
 
 export const HANG_DUMP_SECOND_MS = 5000;
 export const HANG_DUMP_PEEK_MS = 3000;

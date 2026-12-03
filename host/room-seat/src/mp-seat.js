@@ -41,13 +41,13 @@ import { peekTicket } from './mp-wire.js';
 import { pageAllowlist, createLanAllowlist } from './mp-lan.js';
 import { openSignal, createPeerLink } from './mp-rtc.js';
 import { parseAutoLeave, createAutoLeave, seatReportOf, newWatchCounts, countWatch } from './mp-seat-auto.js';
+import { racePhasesFor } from './mp-entry-watch.js';
 import { createGameCache, playerGameFiles } from './mp-game-cache.js';
 import { parseNetem, createNetem } from './mp-netem.js';
 import { encodeSeatReport, reportText } from './mp-wire.js';
-import { createSeatLeave, cardEjectRequest, CARD_EJECT_WAIT_MS } from './mp-seat-eject.js';
-import { closingFromReply, ejectAfterRace, closingNoticeText, LEAVE_SETTLE_MS, POST_MS, EJECT_SAVE_MS } from './room-closing.js';
+import { createSeatLeave, createRaceWatch, isJpGame, EJECT_TEXT } from './mp-seat-eject.js';
+import { closingFromReply, ejectAfterRace, closingNoticeText, closeBudget, LEAVE_SETTLE_MS, POST_MS, DEADLINE_MARGIN_MS } from './room-closing.js';
 import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, roomEndOfSeat, SEAT_END_REASONS } from './room-closing.js';
-import { REVC_GAME } from './mp-entry-watch.js';
 import { createPublicPolicy } from './mp-public.js';
 import { roomSeatIntake, seatMetas, isReload, handoffIceServers, mainViewIceServers, isRoomSlot, seatWaitCard, horseLabel, serverNow, wayBackWords, homeMainWhepUrl, partyPanel, partyHandoffKey, hiddenSeatTitle } from './room-seat-handoff.js';
 import { createSeatLease, readCheckout } from './seat-lease.js';
@@ -212,15 +212,17 @@ const KEPT_NOTICE_MS = 5000;
 // The queue stopped while the lease is healthy (review P2-8, ruled wording):
 // the member plays on, the writes stay in the stash.
 const SAVES_PAUSED_TEXT = 'Your card saves are paused; changes are kept in this browser.';
-// A DOC '99 eject that failed or timed out (the link up or not): nothing is
-// held in the page, but the card was not saved either.
-const MISSED_TEXT = 'Your card did not come out of the reader, so it could not be saved. Please tell the staff.';
-// A later write landed after a missed eject: the card IS saved (ruled
-// 2026-11-09, the conductor). One line; the miss stays in the log for staff.
-const MISSED_SAVED_TEXT = 'Your card was saved to your stable. It did not eject cleanly, but nothing was lost.';
 // The eject save's drain with writes pending (conductor's condition for its
-// worst case, about 54 s): shown for the whole drain, with the seconds left.
+// worst case): shown for the whole drain, with the seconds left.
 const SAVING_TEXT = 'Saving your card, please wait';
+// A JAPANESE SEAT'S OWED RACE that was not saved (section 11, checklist item 5; ruling 1: said ONLY when the page's
+// own records prove it, never a guess): the seat held for the race (11c), closing_until came, no write the game made
+// after that race entry landed, and none is kept in this browser either (there is nothing to post late). Any other
+// end keeps its own words: a post-race write kept in the stash is the held texts' ("kept ... for the staff").
+// Approved word for word by John R Reeves III, MHA, 2026-11-30 (doc-web #54): any change goes back to him.
+const RACE_NOT_SAVED_TEXT = "Your horse's last race was not saved: the seat closed before the game saved its card. Please tell the staff.";
+// The leave's fresh beat (finishRace) waits at most this long before it decides whether a race is owed.
+const LEAVE_BEAT_MS = POST_MS;
 // A NEW HORSE (the hand-off's new_horse with the checkout's; room-seat-handoff.js isNewHorse). The seat starts the
 // game with no card in the reader, the member makes the horse in the game, and the game's first card write creates it
 // in the member's stable (room-save-queue.js newHorse). The horse cannot race before that write has landed (the lobby
@@ -229,6 +231,9 @@ const SAVING_TEXT = 'Saving your card, please wait';
 const NEW_HORSE_START_TEXT = 'New horse: make your horse in the game. It can race once it is saved.';
 const NEW_HORSE_SAVING_TEXT = 'Saving your new horse. Your buttons are off until it is saved.';
 const NEW_HORSE_SAVED_TEXT = 'is saved. You can enter the next race.';
+// The saved line as it was put up (newHorseCreated): the seat's own line, which the station line may replace (P4 on
+// Smolcomp, doc-ops #1470: a new horse's seat kept it through two races it ran).
+let newHorseSavedLine = null;
 // The first save was refused for the card itself: said plainly, once per refusal, never retried (the queue holds it).
 const NEW_HORSE_REFUSED_TEXT = {
   race_count: 'Your new horse could not be saved, because its card already shows a race. It cannot race from this seat. Please leave the seat and tell the staff.',
@@ -379,7 +384,6 @@ let started = false;
 let ctl = null;
 let writeSeq = 0;
 let finalWait = null;
-let ejectWait = null;
 let reportSent = '';
 let reportAt = 0;
 // The link worker said 'open' (a report sent before it is dropped).
@@ -395,18 +399,13 @@ let saveQueue = null;
 // A NEW HORSE: the checkout handed out no card (set with the save queue; the board then boots with no card in its
 // reader and watches for the game's first write). False for every seat with a card.
 let newCard = false;
-// The DOC '99 eject's card came out (the room seat: its write is then in the
-// save queue, counted by unstashed() until the stash keeps it).
-let ejectOut = false;
-// Why it did not come out (the board's word, or 'no answer'): for the log.
-let ejectMissWhy = null;
-// The seq of the last board write queued (the room seat), and the card
-// look's outcome when it answered (leave()): null when it did not answer (a
-// timeout) or did not run; else { wrote: the seq of the write it queued, or
-// null for none }. A missed eject says the card IS saved only when the
-// card's state after the miss is known to have landed (missedSaved).
+// The seq of the last board write queued (the room seat): the per-race-entry baseline is taken from it.
 let lastQueuedSeq = null;
-let cardLook = null;
+// THE PER-RACE-ENTRY BASELINE (section 11 (b), checklist item 2; mp-seat-eject.js createRaceWatch): fed by each 2xx
+// beat's facts (leaseReply) and each landed save (savesChanged). The leave's wait for an owed race (finishRace):
+// null, or { done(why) }; its outcome is state.raceFinish.
+const raceWatch = createRaceWatch();
+let raceWait = null;
 // The seat dropped with a write not landed: the way back waits (savesChanged).
 let savesHold = false;
 // The saves stopped in play, said once (savesChanged).
@@ -423,9 +422,6 @@ let heldLoose = 0;
 let checkoutStarted = false;
 // The way back link (showWayBack): one, moved if shown again.
 let wayBack = null;
-// A DOC '99 eject that did not come out (cardFirst): the way back waits, as
-// for a held card.
-let ejectMissed = false;
 // The link worker's last message (any), and a pending check after its
 // onerror: a worker that still talks is alive (linkDead).
 let linkHeardAt = 0;
@@ -465,19 +461,13 @@ const reader = { in: false, inAt: 0, outs: 0, empty: false };
 if (partyOn) window.seat.cardIn = () => !!reader.in;
 // The automatic chooser is on its way (cardCameOut): one at a time.
 let cardOutBusy = false;
-// #169: every leave goes through seatLeave (mp-seat-eject.js createSeatLeave):
-// on DOC '99 with a card in, the CARD sequence runs before leave()'s card
-// look and its close. Rev C: leave() as before. Every room seat end runs it
+// #169: every leave goes through seatLeave (mp-seat-eject.js createSeatLeave). On a Japanese game (DOC '99) with a
+// card in, no CARD is pressed (section 11, checklist item 1): the card the game last wrote is already in the save
+// queue, and leave()'s card look takes any write not seen yet. Rev C: leave() as before. Every room seat end runs it
 // too, before the board stops (endRoomSeat).
 const seatLeave = createSeatLeave({
   isJp: () => jpCardIn(),
-  ejectCard: () => ejectCard().then((r) => {
-    if (r && r.out === true) { ejectOut = true; return r; }
-    // For staff (the page log, so the seat's last report carries it): the reason only, never card bytes.
-    ejectMissWhy = r && typeof r.why === 'string' && /^[a-z_ ]{1,32}$/.test(r.why) ? r.why : 'no answer';
-    notePageError(`eject missed (${ejectMissWhy})`);
-    return r;
-  }),
+  finishRace: () => finishRace(),
   rawLeave: leave,
   show: (t) => { msg.textContent = t; },
   setPhase: (ph) => { state.phase = ph; },
@@ -535,14 +525,15 @@ link.onmessage = (e) => {
   if (m.type === 'eject' && roomEndOfSeat(m.reason)) { roomEndsSeat(roomEndOfSeat(m.reason)); return; }
   // The room is restarting (room-closing.js ROOM_RESTART_REASON): said at once, saved, and back to the lobby.
   if (m.type === 'eject' && m.reason === ROOM_RESTART_REASON) { roomRestarting(); return; }
-  // L2 (DOC '99 closing): the room asks for the eject save now. The seat's
-  // own leave takes the card out (its last card look, whose write goes up
-  // first) and closes as a finish; the room ends the seat itself if this does
-  // not come in time.
+  // L2 (DOC '99 closing): the room asks for the save now. The seat's own
+  // leave: on a Japanese game with a race owed it finishes that race first
+  // (section 11 (c): its post-race write is the save), then its last card
+  // look and the close as a finish; the room ends the seat itself if this
+  // does not come within its grace (to closing_until less the margin).
   if (m.type === 'eject') {
     state.ejectAsked = (state.ejectAsked || 0) + 1;
     if (state.phase === 'leaving' || state.phase === 'left') return;
-    seatLeave.leave('finish', { asked: true }).then((r) => { state.eject = { jp: r.jp, out: r.out, pressed: r.pressed }; });
+    seatLeave.leave('finish', { asked: true }).then((r) => { state.eject = { jp: r.jp, owed: r.owed, finished: r.finished }; });
     return;
   }
   if (m.type === 'gone') {
@@ -584,7 +575,10 @@ let reconnectWaiters = [];
 const reconnectSettled = () => { const w = reconnectWaiters; reconnectWaiters = []; w.forEach((f) => f()); };
 function reconnectStart(reason) {
   if (reconnect) { reconnectRetry(reason); return true; }
-  if (!resumeInfo || !resumeInfo.ms || !started || !(state.phase === 'linking' || state.phase === 'seated' || state.phase === 'welcomed')) return false;
+  // Also while a leave waits for its owed race (phase 'ejecting' with raceWait set, up to closing_until): a link blip
+  // there would otherwise end the seat and lose the race (review of doc-web #54). The phase comes back as 'ejecting'.
+  const racing = state.phase === 'ejecting' && raceWait !== null;
+  if (!resumeInfo || !resumeInfo.ms || !started || !(state.phase === 'linking' || state.phase === 'seated' || state.phase === 'welcomed' || racing)) return false;
   if (state.roomEnd) return false;
   if (state.restarting) return false; // the room said it is restarting: there is no way back to this room
   if (state.roomEnds) return false; // the room ended this seat (the speed test, the operator): its station is not held for it
@@ -625,6 +619,9 @@ function reconnectRetry(why) {
   r.timer = setTimeout(() => { r.timer = null; reconnectTry(); }, Math.min(2000, 300 * 2 ** Math.min(r.tries, 3)));
 }
 function reconnectDone(set) {
+  // The seat ended while it was reconnecting (a 410, endRoomSeat): the end stands; nothing is put back (its phase, the
+  // link or its words). Second review of doc-web #54.
+  if (state.roomEnd) { reconnectGiveUp('ended'); return; }
   const r = reconnect;
   reconnect = null;
   if (set && typeof set.resume === 'string') resumeInfo = { key: set.resume, ms: Number(set.resumeMs) || resumeInfo.ms };
@@ -632,7 +629,7 @@ function reconnectDone(set) {
   state.gone = false;
   state.lastReconnect = { ms: r ? Date.now() - r.since : null, tries: r ? r.tries : null, why: r ? r.why : null };
   linkOpen = true;
-  msg.textContent = 'Reconnected.';
+  msg.textContent = raceWait !== null ? EJECT_TEXT.finishing : 'Reconnected.';
   reconnectSettled();
 }
 function reconnectGiveUp(why) {
@@ -644,7 +641,7 @@ function reconnectGiveUp(why) {
   state.reconnectFailed = why;
   // The end the lost link would have had: the link's own gone path, with no resume left to try.
   resumeInfo = null;
-  if (r) state.phase = r.prevPhase;
+  if (r && !state.roomEnd) state.phase = r.prevPhase; // an ended seat keeps the phase its end gave it
   link.onmessage({ data: { type: 'gone', reason: r ? r.why : why, stats: state.link } });
   reconnectSettled();
 }
@@ -659,7 +656,7 @@ function openSession(view, name, gen) {
 }
 if (handoff) session = openSession(handoff, handoff.horse_name, 0);
 const lease = handoff ? {
-  start: () => session.lease.start(), stop: () => session.lease.stop(), close: () => session.lease.close(),
+  start: () => session.lease.start(), stop: () => session.lease.stop(), close: () => session.lease.close(), closeOwed: () => session.lease.closeOwed(),
   checkout: (o) => session.lease.checkout(o), beatNow: () => session.lease.beatNow(), timeLeft: () => session.lease.timeLeft(),
   facts: () => session.lease.facts(), closing: () => session.lease.closing(), state: () => session.lease.state(), trouble: () => session.lease.trouble(),
   get stats() { return session.lease.stats; },
@@ -783,7 +780,7 @@ function filesAskShow(why = null) {
   if (filesAskUp()) { if (why) filesUi.status.textContent = why; return; }
   state.filesAsk = { up: true, at: Date.now() };
   const set = labGameSet(releaseEdition(handoff.release));
-  const label = handoff.release === 'revc' ? 'Rev C' : handoff.release === 'doc99' ? "DOC '99" : handoff.release === 'revcb' ? 'Rev C Rebalanced' : '';
+  const label = handoff.release === 'revc' ? 'Rev C' : handoff.release === 'doc99' ? "DOC '99" : handoff.release === 'revcb' ? 'Rev C Rebalanced' : handoff.release === 'revd' ? 'Rev D' : '';
   // Rev C Rebalanced (revcb, and revcb2's final recipe) runs from the stock Rev C files (editions.js filesFrom 'A'):
   // the player must not go looking for a "Rebalanced" file, so the panel says which files to choose.
   if (filesUi.text && (handoff.release === 'revcb' || handoff.release === 'revcb2')) filesUi.text.textContent = REVCB_FILES_TEXT;
@@ -946,19 +943,6 @@ if (cache && isolated && peek && peek.tag && !netemParsed.error) {
   }, () => { filesAskShow(); });
 }
 
-// L2: the board presses CARD and polls for the card's write-back (mp-seat-eject.js).
-// Lab run 4: once the seat is seated (the card long since inserted), the
-// board's card-base sets its eject baseline (insertBase) to the writes so
-// far, so a card the game wrote at registration is not taken for 'out'.
-function ejectCard() {
-  if (!board) return Promise.resolve({ out: false, pressed: 0 });
-  return new Promise((resolve) => {
-    ejectWait = resolve;
-    board.postMessage(cardEjectRequest());
-    setTimeout(() => { if (ejectWait === resolve) { ejectWait = null; resolve({ out: false, pressed: 1 }); } }, CARD_EJECT_WAIT_MS);
-  });
-}
-
 // The page's sound: the ring the board's audio goes into, played by this page, and the main cabinet's sound beside it
 // (room-seat-audio.js). On by default, with the header's mute buttons and levels. Made ONCE, when the page is set up:
 // the context, the worklet and the main channel are there through the whole wait, and the board's start only takes
@@ -1099,6 +1083,10 @@ function maybeStart() {
   const canvas = document.getElementById('screen').transferControlToOffscreen();
   board = new Worker(new URL('./lb-board-worker.js', import.meta.url), { type: 'module' });
   const st = state.board;
+  // DOC '99 has no race_on word: its race flag comes from PHASE (mp-entry-watch.js racePhasesFor), so its station line
+  // says "Your race is running." as Rev C's does. Set before the board's first watch change.
+  const racePhases = racePhasesFor(s.game);
+  if (racePhases) st.counts.racePhases = racePhases;
   let bootTimer = null;
   // The room seat: a board worker that fails ends the seat as a seat bug.
   board.onerror = () => { st.errors.push('board worker error'); if (handoff) { boardDead = true; endRoomSeat('bug', END_TEXT.bug, 0, 'board worker error'); } };
@@ -1123,8 +1111,7 @@ function maybeStart() {
         break;
       }
       case 'card-final': if (finalWait) { const r = finalWait; finalWait = null; r(m); } break;
-      case 'card-base': state.cardBase = m.base; break; // the board's eject baseline (lab view)
-      case 'card-eject': if (ejectWait) { const r = ejectWait; ejectWait = null; r(m); } break;
+      case 'card-base': state.cardBase = m.base; break; // the board's card writes at 'seated' (lab view)
       case 'card-swap': if (m.ok === true && Number.isSafeInteger(m.gen)) boardGen = m.gen; if (swapWait) { const r = swapWait; swapWait = null; r(m); } break; // the card in the reader was changed (boardCardSwap)
       // The card reader's own events (room seat only): the insert button, and the game's own eject.
       // (An insert press the board saw just before it acted on a card-swap still names the generation it had.)
@@ -1210,8 +1197,6 @@ function roomCardWrite(gen, bytes) {
   if (!reader.in) { reader.in = true; reader.inAt = Date.now(); }
   cardNowIn();
   if (newHorseWaiting()) newHorseWrote();
-  // The first write after a no change card look (the board's eject finishing late): the card's state after the miss.
-  if (cardLook && cardLook.wrote === null && cardLook.after === null) cardLook.after = lastQueuedSeq;
 }
 
 // The card is in the game (the insert button, or the game wrote it): "[name] is in your hand. Press Insert card to
@@ -1234,16 +1219,16 @@ function paintStationLine() {
   if (on) raceWas.overAt = null;
   raceWas.on = on; if (on) raceWas.entered = !!c.entered;
   const cur = msg.textContent;
-  if (cur !== lineWritten && !isSeatStartLine(cur) && cur !== SWAP_TEXT.cardNowIn(horseNow())) return;
+  if (cur !== lineWritten && cur !== newHorseSavedLine && !isSeatStartLine(cur) && cur !== SWAP_TEXT.cardNowIn(horseNow())) return;
   const line = stationLine({ name: horseNow(), cardIn: reader.in, raceOn: on, entered: raceWas.entered, overMs: raceWas.overAt === null ? null : Date.now() - raceWas.overAt });
   if (line === null || line === cur) return;
+  // The saved line stays up until there is a race to speak of ("[name] is saved" says more than the bare card line).
+  if (cur === newHorseSavedLine && line === SWAP_TEXT.cardNowIn(horseNow())) return;
   msg.textContent = line;
   lineWritten = line;
 }
 
 function stopBoard() {
-  // An eject save still waiting for the board ends now (the board is gone).
-  if (ejectWait) { const r = ejectWait; ejectWait = null; r({ out: false, pressed: 1 }); }
   if (seatInput) { seatInput.input.releaseAll(); }
   if (seatAudio) { seatAudio.close(); }
   if (wakeLock) { wakeLock.stop(); }
@@ -1270,14 +1255,11 @@ async function leave(reason = 'finish') {
   leaveBtn.disabled = true;
   let final = null;
   if (board) {
-    const seqBefore = lastQueuedSeq;
     final = await new Promise((resolve) => {
       finalWait = resolve;
       board.postMessage({ type: 'card-final' });
       setTimeout(() => { if (finalWait) { finalWait = null; resolve(null); } }, 12000);
     });
-    // Recorded as it answers (review of 7d24d79, P1): the write it queued, if any; no answer, no outcome.
-    cardLook = final ? { wrote: lastQueuedSeq !== seqBefore ? lastQueuedSeq : null, after: null } : null;
   }
   // Give the last write a moment to reach the link worker before the close.
   await new Promise((r) => setTimeout(r, 300));
@@ -1288,22 +1270,29 @@ async function leave(reason = 'finish') {
   return state.left;
 }
 window.seat.leave = (reason = 'finish') => seatLeave.leave(reason);
-// DOC '99 with the card in a running board.
-function jpCardIn() { return !!(settings && settings.game && settings.game !== REVC_GAME && state.hasCard && board); }
+// DOC '99 (the editions.js family 'jp', mp-seat-eject.js isJpGame) with the card in a running board. Never Rev C or
+// Rev D (doc-ops #1469).
+function jpCardIn() { return !!(settings && settings.game && isJpGame(settings.game) && state.hasCard && board); }
 // The page unload (a closed tab or a reload), ONE rule (1d commit 6): it
-// asks first only while a write is neither saved nor kept in the stash, or
-// while a DOC '99 card is in and its eject save is not in the stash yet. A
-// DOC '99 seat with the card in starts its eject save, so the card is not
-// lost with the board (live: also while leaving, until the close is
-// posted). The room seat's eject write, once the card is out, is the
-// queue's (unstashed); the lab's goes up the link. A browser that leaves
-// anyway is the room's to end.
+// asks first only while a write is neither saved nor kept in the stash. The
+// room seat presses no CARD (section 11): every write the game made is the
+// queue's (unstashed) the moment it is made, so an unload has no eject to
+// start. The LAB seat keeps its rule: a DOC '99 card in a live seat starts
+// its leave, whose card look sends the last write up the link (live: also
+// while leaving, until the close is posted). A browser that leaves anyway is
+// the room's to end.
 if (typeof window.addEventListener === 'function') window.addEventListener('beforeunload', (e) => {
   const owed = sessions.unstashed() > 0; // every lease of the visit: a write of any of them not kept would be lost
   const live = state.phase === 'linking' || state.phase === 'seated' || state.phase === 'ejecting' || (state.phase === 'leaving' && !state.closePosted);
-  const cardIn = jpCardIn() && live && !(handoff && ejectOut);
+  const cardIn = !handoff && jpCardIn() && live;
   if (cardIn) seatLeave.leave('finish');
-  if (!owed && !cardIn) return;
+  // Section 11 (c), checklist item 6: a Japanese room seat with a race owed (its post-race write not landed) asks,
+  // in play and through the leave's closing wait, where the board must run on until that write lands. Not once the
+  // seat is ending for another cause (the room's end, the link, the lease: the race cannot finish, staying saves
+  // nothing more). A tab closed anyway is the browser residual (ruling 1): its earlier writes are in the stash.
+  const inPlay = (state.phase === 'linking' || state.phase === 'seated' || state.phase === 'ejecting') && !state.roomEnd;
+  const raceOpen = !!handoff && jpCardIn() && (inPlay || raceWait !== null) && raceWatch.owed();
+  if (!owed && !cardIn && !raceOpen) return;
   e.preventDefault();
   e.returnValue = '';
 });
@@ -1321,7 +1310,8 @@ function leaseReply(body, s) {
     handoff.ice_expires_at = body.ice_expires_at;
   }
   if (handoff && lease && !checkoutStarted) { checkoutStarted = true; checkOut(); }
-  const c = closingFromReply(body, { nowMs: Date.now() });
+  raceFacts();
+  const c = closingFromReply(body, { nowMs: Date.now(), release: handoff ? handoff.release : null });
   const cap = ejectAfterRace(body);
   const until = c && body && typeof body.closing_until === 'string' ? body.closing_until : null;
   // closing: true also when the reply names no closing_until (the room
@@ -1339,7 +1329,13 @@ function leaseReply(body, s) {
 const noticeEl = roomSeat ? document.getElementById('notice') : null;
 function showClosingNotice(c) {
   if (!noticeEl || state.roomEnd) return;
-  const text = BACK.say(closingNoticeText(c));
+  // The member's own leave with a race owed puts the lease into closing itself (finishRace's closeOwed): that is not the
+  // room closing, so its closing words are not shown (the 11c notice is in the message line). The seat report still
+  // carries the closing to the room server (leaseReply). Review of doc-web #54. Only the member's own leave: a leave
+  // the room asked for (its eject ask, the room is closing) shows the closing words (second review of doc-web #54).
+  // Who asked is taken at the leave's start (finishRace rf.asked), not now (third review of doc-web #54).
+  if (state.raceFinish && c && c.closing && !state.raceFinish.asked) return;
+  const text = BACK.say(closingNoticeText(c, undefined, { jp: !!(settings && isJpGame(settings.game)) }));
   noticeEl.textContent = text;
   noticeEl.hidden = !text;
 }
@@ -1383,6 +1379,9 @@ function leavePlace() {
 if (roomSeat && handoff) window.addEventListener('pagehide', leavePlace);
 function closeHook(why) {
   if (why !== 'left' || !lease || savesOwed() > 0) return;
+  // The owed race's close went up already (finishRace's closeOwed answered): a second close would only be refused 'not
+  // open' and logged as a false page error (review of doc-web #54).
+  if (state.raceFinish && state.raceFinish.closing !== null) return;
   lease.close().then((r) => { state.leaseClose = r; if (!r.ok) notePageError(`lease close ${r.status}${r.code ? ` ${r.code}` : ''}`); }, () => { state.leaseClose = { ok: false, status: 0, code: 'threw' }; });
 }
 // The link's end: the board, signalling and the peer.
@@ -1417,6 +1416,7 @@ function endRoomSeat(why, text, delayMs, bugNote = null) {
   leavePlace(); // at once: the drain below can take a while, and a place that is not seated must not wait for it
   if (!handoff || state.roomEnd) return;
   state.roomEnd = { why, at: Date.now(), back: null };
+  if (raceWait) raceWait.done('ended');
   // The horse chooser does not outlive the seat (a change in progress closes it itself when it sees the end).
   if (chooser && chooser.isOpen() && !swapRun) chooser.close();
   const saving = !!(lease && lease.state() === 'beating' && saveQueue && ((board && !boardDead) || saveQueue.state().pending > 0));
@@ -1444,31 +1444,121 @@ function closeFirst() {
   link.postMessage({ type: 'leave', reason: 'finish' });
   state.closePosted = true;
 }
-// A missed eject says the card IS saved (ruled) only when the card's state
-// after the miss is known to have landed (review of 7d24d79, P1): the card
-// look answered and queued seq S (or, after a no change look, the board's
-// first write S), and a seq >= S landed. Anything else is the staff text: a
-// look that timed out, its write not landed, or a look that answered with
-// no write and no write after it (ruled 2026-11-09, the conductor: under lab
-// run 4 a missed DOC '99 eject means no game write since 'seated', so menu
-// purchases can live only in game memory; earlier writes landing proves
-// nothing about them).
-function missedSaved() {
-  if (!ejectMissed || !saveQueue || !cardLook) return false;
-  const s = cardLook.wrote !== null ? cardLook.wrote : cardLook.after;
-  if (s === null) return false;
-  const ls = saveQueue.stats().landedSeq;
-  return ls !== null && ls >= s;
+// THE OWED RACE (docs/seat-1d-plan.md section 11 (b) to (c2); checklist items 2, 3 and 5).
+// Every 2xx beat's facts feed the per-race-entry baseline (mp-seat-eject.js createRaceWatch); every landed save may
+// end the entry. A room seat only (the lab has no lease); a lease of an earlier horse is never read (leaseReply and
+// savesChanged pass the current session's only).
+function raceFacts() {
+  if (!handoff || !lease) return;
+  raceWatch.facts(lease.facts(), { queuedSeq: lastQueuedSeq, now: Date.now() });
+  raceLanded();
+  // The lobby moves closing_until EARLIER at the race's result (least(closing_at + H, result + G)), and each beat
+  // carries it (seat-lease.js closing()): the wait's bound follows it (review of doc-web #54).
+  if (raceWait) raceWait.rearm();
 }
-// The missed eject's line, at the drop and on the saved-late path: saved
-// (missedSaved), else the staff text. Ruled 2026-11-09 (the conductor,
-// replacing commit 10's no change line): on DOC '99 a missed eject means
-// the game never wrote the card back, so a card look's "no change" proves
-// nothing. The miss and its reason are in the log already (seatLeave's
-// ejectCard).
-function missedText() {
-  if (missedSaved()) return MISSED_SAVED_TEXT;
-  return MISSED_TEXT;
+function raceLanded() {
+  if (saveQueue) raceWatch.landed(saveQueue.stats().landedSeq);
+  if (raceWait && !raceWatch.owed()) raceWait.done('landed');
+}
+// The leave of a Japanese seat (createSeatLeave's finishRace): with no race owed, at once ({ owed: false }), and the
+// raw leave saves the current card before any close (11c2: the card look, the drain, then closeHook's close). With a
+// race owed (11c): no eject; the close goes first, so L2 closing holds the slot for this member and the room server
+// enters no further race for it; the board runs on, the buttons held, until that race's post-race write lands or
+// closing_until less the margin (or the seat ends meanwhile: the link, the lease or the board, when the race cannot
+// finish); the 11c notice is up and the unload asks. The write itself posts by lease seq through the save queue
+// (host-stable while the lease lives, else kept in the stash for the late save route).
+async function finishRace() {
+  // The race needs the board running and the room's link up; a seat that is ending already takes no wait.
+  const canRun = () => !!(handoff && lease && board && !boardDead && linkOpen && !state.gone && !state.roomEnd);
+  if (!canRun()) return { owed: false };
+  // One fresh beat first, bounded: a race the room server entered since the last beat is then known.
+  if (lease.state() === 'beating') await Promise.race([lease.beatNow().catch(() => null), new Promise((r) => setTimeout(r, LEAVE_BEAT_MS))]);
+  raceLanded();
+  if (!raceWatch.owed()) return { owed: false };
+  if (!canRun()) return { owed: true, finished: false, why: 'ended' };
+  // asked: who started this leave, kept from its start: the room server also asks for the eject at the result of a
+  // race the member's own leave put into closing (manager.mjs ejectStep), which is still the member's leave.
+  const rf = { at: Date.now(), owed: true, finished: false, why: null, closing: null, untilMs: null, asked: (state.ejectAsked || 0) > 0 };
+  state.raceFinish = rf;
+  msg.textContent = EJECT_TEXT.finishing;
+  if (seatInput) seatInput.hold('leaving', true); // the member left: nothing more is entered from this seat
+  sendReport(true);
+  const c = await lease.closeOwed();
+  rf.closing = c.ok ? !!c.closing : null;
+  if (c.ok && !c.closing) {
+    // The lobby owed nothing after all (that race's save landed meanwhile): the lease ended at once.
+    // KNOWN ORDER (review of doc-web #54, item 11): the raw leave's card look then runs after this close, the reverse
+    // of 11c2's save then close. It cannot be put first: the close went up to learn whether a race was owed. A write
+    // that look finds goes to the save queue as ever, and with the lease ended it is kept in the stash for the late
+    // save route (L2b).
+    raceWatch.facts({ race_nonce: null, entry_sha: null, at: Date.now() });
+    rf.why = 'nothing owed';
+    return { owed: false };
+  }
+  if (!c.ok) notePageError(`closing not entered (${c.status}${c.code ? ` ${c.code}` : ''})`);
+  // The bound: closing_until less the margin, on this browser's clock (the close's answer, or a closing a beat named
+  // already). With neither (the close got no answer or was refused, and the lease is not closing), G less the margin
+  // from now (room-closing.js closeBudget: 87 s on a Japanese release, the room's own grace for the eject), so a
+  // member's own Leave is never held for H; the lease beats on as before, and closeHook's close may still go.
+  // rf.named: the lobby named the closing (the close's answer, or a beat). Once named, each beat may move the bound
+  // earlier (rearm: the lobby's result + G), never later. While the bound is only the fallback, the first closing a
+  // beat names sets it, even later: a close that reached the lobby with its answer lost holds the lease to
+  // closing_at + H, and the beats carry that (second review of doc-web #54).
+  const skew = serverNow(handoff, 0);
+  const leaseUntil = () => { const lc = lease.closing(); return lc ? lc.untilMs - skew - DEADLINE_MARGIN_MS : null; };
+  const fallbackMs = Date.now() + closeBudget(handoff.release).graceS * 1000 - DEADLINE_MARGIN_MS;
+  const named0 = c.closing ? c.closing.untilMs - skew - DEADLINE_MARGIN_MS : leaseUntil();
+  const untilMs = named0 ?? fallbackMs;
+  rf.named = named0 !== null;
+  rf.untilMs = untilMs;
+  const why = await new Promise((resolve) => {
+    let timer = setTimeout(() => done('deadline'), Math.max(0, untilMs - Date.now()));
+    function done(w) { if (raceWait !== mine) return; clearTimeout(timer); raceWait = null; resolve(w); }
+    function rearm() {
+      if (raceWait !== mine) return;
+      const u = leaseUntil();
+      if (u === null || (rf.named && u >= rf.untilMs)) return;
+      rf.named = true;
+      if (u === rf.untilMs) return;
+      rf.untilMs = u;
+      rf.moved = (rf.moved || 0) + 1;
+      clearTimeout(timer);
+      timer = setTimeout(() => done('deadline'), Math.max(0, u - Date.now()));
+    }
+    const mine = { done, rearm };
+    raceWait = mine;
+    raceLanded(); // it may have landed during the close
+    if (raceWait === mine && !canRun()) done('ended');
+    else rearm(); // a beat during the close may have named an earlier closing_until already
+  });
+  rf.finished = !raceWatch.owed();
+  rf.why = rf.finished ? 'landed' : why;
+  rf.doneAt = Date.now();
+  // The seat ended under the wait by the room's closing eject (the room asked for the save, here or before the wait,
+  // and then ended the seat from its side when its grace ran out).
+  rf.roomEject = why === 'ended' && (state.ejectAsked || 0) > 0 && !!state.roomEnd && state.roomEnd.why === 'dropped';
+  if (rf.finished) {
+    msg.textContent = EJECT_TEXT.saved;
+    // While closing, only a settling write lands, and it closes the lease (the lobby's contract): no more beats.
+    if (c.closing) lease.stop();
+    // KNOWN ORDER (review of doc-web #54, item 11): the raw leave's card look runs after this stop. The settling write
+    // that landed closed the lease at the lobby already, so nothing can be saved through it any more: a write the
+    // look finds is kept in the stash for the late save route (L2b).
+  } else notePageError(`race owed, no post-race write landed (${why})`);
+  return { owed: true, finished: rf.finished, why: rf.why };
+}
+// The race was not saved, as far as this page can prove (ruling 1): the seat held for it until its own deadline
+// (rf.untilMs, closing_until less the margin, or the fallback), or the seat was ended under the wait within one more
+// margin of a deadline the lobby named (rf.named: rf.untilMs less the margin again; a fallback bound is a guess, so an
+// end before it proves nothing), or by the room's closing eject (which also comes only when the room's grace to
+// closing_until runs out); no write after its entry landed, and no such write exists in this browser to post late
+// (stashed or still pending).
+function raceNotSaved() {
+  const rf = state.raceFinish;
+  if (!rf || !rf.owed || rf.finished) return false;
+  const nearNamedEnd = rf.named === true && Number.isFinite(rf.untilMs) && rf.doneAt >= rf.untilMs - DEADLINE_MARGIN_MS;
+  const heldToEnd = rf.why === 'deadline' || (rf.why === 'ended' && (nearNamedEnd || rf.roomEject === true));
+  return heldToEnd && raceWatch.owed() && !raceWatch.wroteSince(lastQueuedSeq);
 }
 // The eject save's drain, then the lease's stop (the end's own, above).
 // Review of 92fe3de (P2-1): the report wait and the card look can spend the
@@ -1479,7 +1569,8 @@ function missedText() {
 function ejectDrain(saving, text) {
   if (!saving) return Promise.resolve();
   state.roomEnd.cardDoneAt = Date.now();
-  const left = Math.max(EJECT_DRAIN_FLOOR_MS, state.roomEnd.at + EJECT_SAVE_MS - Date.now());
+  // The bound is the release's (room-closing.js closeBudget): the live 26300 ms on every release but the Japanese ones.
+  const left = Math.max(EJECT_DRAIN_FLOOR_MS, state.roomEnd.at + closeBudget(handoff ? handoff.release : null).saveMs - Date.now());
   // Writes pending: the saving notice, with the seconds left to the drain's bound, for the whole drain.
   let tick = null;
   if (saveQueue.state().pending > 0) {
@@ -1506,18 +1597,12 @@ function reportFirst() {
     bugWait = (open) => { clearTimeout(t); bugWait = null; if (open) send(); else resolve(); };
   });
 }
-// The card first: with a board running, the #169 leave (CARD on DOC '99,
-// then the card look, whose write goes to the save queue). The queue then
+// The card first: with a board running, the #169 leave (the card look, whose
+// write goes to the save queue; no CARD press on any game). The queue then
 // drains (ejectDrain), before the board stops.
-// A DOC '99 eject that did not come out (the link up or gone) is noted
-// (ejectMissed): the member is told, as for a held card.
 function cardFirst() {
   if (!board || boardDead) return Promise.resolve();
-  return seatLeave.leave('finish').then((r) => {
-    if (!(r && r.jp && !r.out)) return;
-    ejectMissed = true;
-    state.roomEnd.ejectMiss = ejectMissWhy || 'no answer'; // logged when it missed (seatLeave's ejectCard)
-  }, () => {});
+  return seatLeave.leave('finish').then(() => {}, () => {});
 }
 // Once the seat's close is posted, the report, the card writes and the close
 // are still on their way through the link worker to the peer: the link's own
@@ -1550,9 +1635,10 @@ function dropRoomSeat(why, text, delayMs) {
   // (review P2-3): nothing more is tried here, the queue stops (the kept path).
   if (saveQueue && (state.leaseEnd || (saveQueue.state().pending === 0 && saveQueue.state().held > 0))) saveQueue.stop('ended');
   if (allOwed() > 0) { showHeld(); return; }
-  // A missed eject: its later write landed (in the drain): saved, said so (ruled); else the staff text. Never a way back on its own.
-  if (ejectMissed) { msg.textContent = missedText(); showWayBack(handoff.return_path); return; }
-  if (text) msg.textContent = text;
+  // A Japanese seat's owed race that was not saved (raceNotSaved: proven, never guessed): said, the link back, no way back on its own.
+  if (raceNotSaved()) { notePageError('race not saved'); msg.textContent = RACE_NOT_SAVED_TEXT; showWayBack(handoff.return_path); return; }
+  // A race the seat finished before it left: said with the end's own words.
+  if (text) msg.textContent = state.raceFinish && state.raceFinish.finished ? `${EJECT_TEXT.saved} ${text}` : text;
   // No game files were chosen: the page stays, with its words, the panel (to choose them for next time) and the way back.
   if (state.filesEnd) { showWayBack(handoff.return_path); return; }
   // A seat bug stays; so does the other horse's end (its notice says where to go, and is not gone in a moment), and
@@ -1657,7 +1743,7 @@ function showHeld() {
   // stands in for the kept texts, with the link back and no way back on its own. The seat's own end for it
   // (other_horse) shows that notice alone; any other end (a Leave with a race owed, or the write was the last card
   // look's) leads with its own words. A write of this horse's own still held adds its kept (or lost) line.
-  if (state.otherHorse && !ejectMissed && (endWhy === 'other_horse' || ownSavesOwed() === 0)) {
+  if (state.otherHorse && (endWhy === 'other_horse' || ownSavesOwed() === 0)) {
     const notice = OTHER_HORSE_TEXT(otherHorseName());
     const lead0 = endWhy === 'other_horse' ? '' : noGoing(endText);
     msg.textContent = [lead0, notice, ownSavesOwed() > 0 ? (lost ? HELD_TEXT : HELD_KEPT_TEXT) : ''].filter(Boolean).join(' ');
@@ -1671,14 +1757,13 @@ function showHeld() {
   // never a redirect (the lost text and the link).
   // (After a horse change: the lease held now has nothing owed, or its queue has stopped; an earlier lease's queue
   // stopped when its lease was replaced.)
-  const goBack = !!(stash && !lost && (saveQueue ? saveQueue.state().stopped || savesOwed() === 0 && sessions.oldOwed() > 0 : sessions.oldOwed() > 0) && endWhy !== 'bug' && endWhy !== 'swap' && !ejectMissed);
+  const goBack = !!(stash && !lost && (saveQueue ? saveQueue.state().stopped || savesOwed() === 0 && sessions.oldOwed() > 0 : sessions.oldOwed() > 0) && endWhy !== 'bug' && endWhy !== 'swap');
   // Not kept: the loss is said on its own. Kept: the end's own notice (not
-  // its going back unless the page goes), then that. A card that did not
-  // come out (review P3): its own notice first.
-  const lead = ejectMissed ? MISSED_TEXT : noGoing(endText);
+  // its going back unless the page goes), then that.
+  const lead = noGoing(endText);
   // A new horse whose first save was refused for the card itself: it is kept for the staff, and never said to "be saved" later.
   const newRefused = !!(state.newHorse && !state.newHorse.created && state.newHorse.refused);
-  msg.textContent = lost ? [ejectMissed ? MISSED_TEXT : '', HELD_TEXT].filter(Boolean).join(' ') : [lead, newRefused ? NEW_HORSE_KEPT_TEXT : goBack ? KEPT_GO_TEXT : HELD_KEPT_TEXT].filter(Boolean).join(' ');
+  msg.textContent = lost ? HELD_TEXT : [lead, newRefused ? NEW_HORSE_KEPT_TEXT : goBack ? KEPT_GO_TEXT : HELD_KEPT_TEXT].filter(Boolean).join(' ');
   showWayBack(handoff.return_path);
   // A lost write (review P2-2): no way back on its own.
   if (lost && keptTimer !== null) { clearTimeout(keptTimer); keptTimer = null; }
@@ -1698,6 +1783,7 @@ function savesChanged(q, s) {
     return;
   }
   state.saves = { pending: q.pending, held: q.held, stopped: q.stopped };
+  raceLanded(); // a landed save may be the owed race's post-race write
   if (!state.roomEnd || state.roomEnd.droppedAt === undefined) {
     // In play (review P2-8): a stop is said, the writes go on to the stash.
     if (q.stopped && !savesPaused && !state.roomEnd) { savesPaused = true; msg.textContent = SAVES_PAUSED_TEXT; notePageError(`saves stopped (${q.stopped} ${saveQueue ? saveQueue.stats().lastStatus : 0})`); }
@@ -1713,11 +1799,9 @@ function savesChanged(q, s) {
   savesHold = false;
   // The kept way back is not owed any more (an in-flight write landed after the stop).
   if (keptTimer !== null) { clearTimeout(keptTimer); keptTimer = null; }
-  // A card that did not come out keeps its notice and its link, never an
-  // automatic way back (as dropRoomSeat; review of 0e29340).
-  msg.textContent = ejectMissed ? missedText() : [endText, SAVED_LATE_TEXT].filter(Boolean).join(' ');
+  msg.textContent = [endText, SAVED_LATE_TEXT].filter(Boolean).join(' ');
   showWayBack(handoff.return_path);
-  if (endWhy === 'bug' || endWhy === 'swap' || ejectMissed) return;
+  if (endWhy === 'bug' || endWhy === 'swap') return;
   // An earlier lease's write is still kept in the stash: the kept notice and its way back stand (showHeld).
   if (sessions.oldOwed() > 0) { showHeld(); return; }
   state.roomEnd.back = handoff.return_path;
@@ -1794,7 +1878,7 @@ function newHorseCreated({ name }) {
   if (n.name && session) session.name = n.name; // what the chooser's "Keep [name]" says from now on
   state.hasCard = true;
   if (n.held) { n.held = false; if (seatInput) seatInput.unholdWhenIdle('new-horse'); }
-  if (!state.roomEnd) msg.textContent = `${n.name ? horseLabel(session.view, n.name) : 'Your new horse'} ${NEW_HORSE_SAVED_TEXT}`;
+  if (!state.roomEnd) { msg.textContent = `${n.name ? horseLabel(session.view, n.name) : 'Your new horse'} ${NEW_HORSE_SAVED_TEXT}`; newHorseSavedLine = msg.textContent; }
 }
 // The first save was refused for the card itself (409 race_count, 422, or another held answer): said plainly; the
 // queue holds the write and tries nothing more; the buttons stay off (the horse cannot race), Leave still works.
@@ -2015,7 +2099,7 @@ function adoptLease(run, reply, pick) {
   showClosingNotice(null);
   savesPaused = false;
   lastQueuedSeq = null;
-  cardLook = null;
+  raceWatch.reset(); // the old lease's race entry is the old lease's (review of doc-web #54)
   if (state.newHorse && state.newHorse.held && seatInput) seatInput.unholdWhenIdle('new-horse');
   state.newHorse = null;
   newCard = false;
@@ -2566,7 +2650,7 @@ function reportSnapshot() {
   const guard = (f, d = null) => { try { return f(); } catch { return d; } };
   const stats = guard(() => seatStats({ state, rates: { link: linkRate.rate(), board: boardRate.rate() } }), {});
   const seatNow = guard(() => seatState({ state, extra: {
-    link_open: linkOpen, started, board_dead: boardDead, card_gen: cardGen, board_gen: boardGen, new_card: newCard, eject_out: ejectOut,
+    link_open: linkOpen, started, board_dead: boardDead, card_gen: cardGen, board_gen: boardGen, new_card: newCard, race: guard(() => raceWatch.view()), race_finish: state.raceFinish || null,
     input_held: seatInput ? seatInput.held() : null, reader: { in: reader.in, outs: reader.outs, empty: reader.empty },
     saves_hold: savesHold, saves_paused: savesPaused, saves_owed: guard(() => allOwed()),
     lease: lease ? { state: guard(() => lease.state()), trouble: guard(() => lease.trouble()), time_left_ms: guard(() => Math.round(lease.timeLeft())), ...guard(() => reportFacts(lease.stats, { depth: 0 }), {}) } : null,

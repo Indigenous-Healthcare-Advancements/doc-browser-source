@@ -12,6 +12,11 @@
 // from Rev C's game file) at eight seats, where every word read the same.
 // Approved for production by John R Reeves III, MHA, 2026-11-28 ("plan
 // approved with your recommendations").
+// Rev D (link tag 5, edition RD, release revd; doc-ops #1469): the same words, moved as the static map of
+// Rev D's code places them (the node and count words 0x2DCC above Rev C's, PTRS 0x3414 above, RENDER and the
+// send and receive words 0x3410 above), proved in lab field rooms at four and eight seats on 2026-11-30
+// (lab proof P3, C:\dev\doc-lab\ver-revd-1130\run-1130b): the read-only pre-check passed, the field began, and
+// six races ran at each count.
 //
 // Words (u32 unless said):
 //   NODES   the ring's node count the game consumes up to (seats + 1 stock)
@@ -40,11 +45,18 @@ const REV_C = Object.freeze({
   8: Object.freeze({ SEND: 0x0C3B9CA8, RX: 0x0C3B9EE8, SLOT: 576, PER_SLOT: 2, STOCK: Object.freeze([2, 2, 2, 2, 1, 1, 1, 1]) }),
 });
 
+// Rev D (link tag 5, edition RD): its own layout, proved 2026-11-30 (see the header).
+const REV_D = Object.freeze({
+  NODES: 0x0C21CEFC, CNT: 0x0C21D258, PTRS: 0x0C21EA18, RENDER: 0x0C226078,
+  4: Object.freeze({ SEND: 0x0C3BB0D8, RX: 0x0C3BB408, SLOT: 816, PER_SLOT: 3, STOCK: Object.freeze([3, 3, 3, 3]) }),
+  8: Object.freeze({ SEND: 0x0C3BD0B8, RX: 0x0C3BD2F8, SLOT: 576, PER_SLOT: 2, STOCK: Object.freeze([2, 2, 2, 2, 1, 1, 1, 1]) }),
+});
+
 // By link tag (editions.js linkTag): 1 Rev C, 2 Rev C Rebalanced (the same RAM layout: B proved at eight seats, four
-// seats on B mapped on the same reasoning; B73 proved at four and eight seats, 2026-11-30).
-const BY_TAG = new Map([[1, REV_C], [2, REV_C]]);
+// seats on B mapped on the same reasoning; B73 proved at four and eight seats, 2026-11-30), 5 Rev D (its own).
+const BY_TAG = new Map([[1, REV_C], [2, REV_C], [5, REV_D]]);
 // The editions each tag's map was proved on. A tag can name two editions (2: B and B73), and only these have a map.
-const PROVED_ON = new Map([[1, Object.freeze(['A'])], [2, Object.freeze(['B', 'B73'])]]);
+const PROVED_ON = new Map([[1, Object.freeze(['A'])], [2, Object.freeze(['B', 'B73'])], [5, Object.freeze(['RD'])]]);
 
 // THE FIELD TABLE: one Int32 SharedArrayBuffer of 2 n words shared by the cabinet (lb-cabinet.js), the field board's
 // worker (lb-field-board.js) and the hub (lb-hub-worker.js runNet), n the ring's node count:
