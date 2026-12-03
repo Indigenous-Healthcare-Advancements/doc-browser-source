@@ -38,7 +38,15 @@ export const J99_WATCH = Object.freeze([['state', J99_STATE_WORD], ['phase', J99
 // THE RACE FLAG FROM PHASE (doc-ops #1470): a game whose watch has no race_on word (DOC '99) takes its seat's race
 // flag from PHASE instead: on while PHASE is 5 to 7 (in the race), off otherwise. Entered is then read from STATE at
 // the flag's rise, as Rev C's (mp-seat-auto.js countWatch). null: the game has its own race_on word, or none pinned.
-export const RACE_PHASES = Object.freeze({ [DOC99_GAME]: Object.freeze({ from: 5, to: 7 }) });
+// DOC 2000 (derbyo2k, doc-ops #1471) has no race_on word either. Its PHASE was logged by the master in labs L3 and
+// l4-8 (Smolcomp, 2026-12-01, 65 race cycles at 8 seats): every cycle ran 0, 1 (lobby, about 17 s), 5 (the starter,
+// about 25 s), 6 (about 2 s), 7 (the race), 8 (results, about 17 s), then 0, with no other value. So the same 5 to 7
+// is its race. Entered is read from STATE at the rise as for DOC '99; DOC 2000's STATE values at a member seat are
+// still to be seen in lab L5 (the fillers-only labs had no member seat).
+export const RACE_PHASES = Object.freeze({
+  [DOC99_GAME]: Object.freeze({ from: 5, to: 7 }),
+  [DOC2K_GAME]: Object.freeze({ from: 5, to: 7 }),
+});
 export const racePhasesFor = (game) => { const g = String(game || '').toLowerCase(); return Object.hasOwn(RACE_PHASES, g) ? RACE_PHASES[g] : null; };
 // The watch for a game file name: DOC '99's own, else Rev C's (the other
 // editions keep today's lab behaviour until their words are pinned).
@@ -80,12 +88,16 @@ export function gameWatchFor(game) {
 // (tools/rom-words.mjs code, Rev C as the reference: both Rev C sites that load the flag match DOC '99 code that loads
 // 0x0C3AC948, 21 and 4 votes; it is 0x8AC below DOC '99's RX base as Rev C's is 0x8B0 below its own); lab P1 sights
 // it. Its poll count has no literal to match: wdCount null (not read, no wd_max).
-// DOC 2000 has no row yet: until its lane adds one it reads Rev C's words, as before this table
-// (00-shared.md: each version agent fixes its own game's row).
+// DOC 2000 (derbyo2k, doc-ops #1471): its own flag, found statically 2026-11-30 (tools/rom-words.mjs code, Rev C as the
+// reference; research/doc2000-rooms/R2-race-words.md): both Rev C sites that load the flag match DOC 2000 code that
+// loads 0x0C3C4484 (10 and 23 votes), and the literal counts beside it line up at Rev C's plus 0xCD3C (the RX bases
+// sit at plus 0xCD38). Lab L1 sights it. Its poll count is reached through a base pointer in both games, so there is
+// no literal to match: wdCount null (not read, no wd_max).
 export const NET_WORDS = Object.freeze({
   [REVC_GAME]: Object.freeze({ netErr: 0x0C3B7748, wdCount: 0x0C40A1B8 }),
   [REVD_GAME]: Object.freeze({ netErr: 0x0C3BAB58, wdCount: 0x0C40D570 }),
   [DOC99_GAME]: Object.freeze({ netErr: 0x0C3AC948, wdCount: null }),
+  [DOC2K_GAME]: Object.freeze({ netErr: 0x0C3C4484, wdCount: null }),
 });
 export function netWordsFor(game) {
   const g = String(game || '').toLowerCase();

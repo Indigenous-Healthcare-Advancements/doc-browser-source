@@ -273,8 +273,8 @@ export function buildSeatReport({ id, now = Date.now(), note = '', handoff = nul
     note: cleanNote(note),
     // revcb is sent only by a Rev C Rebalanced seat, which exists only once the lobby offers revcb rooms (and so
     // accepts revcb in a report); revcb2 (the final Rebalanced, doc-ops #1456) likewise once it offers revcb2 rooms, and
-    // revd (Rev D, doc-ops #1469) once it offers revd rooms.
-    release: h.release === 'revc' || h.release === 'doc99' || h.release === 'revcb' || h.release === 'revcb2' || h.release === 'revd' ? h.release : null,
+    // revd (Rev D, doc-ops #1469) once it offers revd rooms, and doc2k (DOC 2000, doc-ops #1471) once it offers doc2k rooms.
+    release: h.release === 'revc' || h.release === 'doc99' || h.release === 'revcb' || h.release === 'revcb2' || h.release === 'revd' || h.release === 'doc2k' ? h.release : null,
     room_tag: typeof h.room_tag === 'string' && /^[0-9a-f]{8}$/i.test(h.room_tag) ? h.room_tag.toLowerCase() : null,
     slot: int(h.slot, 1, 64),
     lease_id: uuid(v.lease_id),

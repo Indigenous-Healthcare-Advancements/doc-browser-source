@@ -35,9 +35,10 @@ export const SEAT_CONTROLS_KEY = 'doc_controls_v1';
 export const CONTROLS_EVENT = 'doc-controls-changed';
 /** How long a press has to last in arrange mode before the button lifts (SeatPad.tsx HOLD_MS). */
 export const HOLD_MS = 260;
-// The horse buttons' words follow the CABINET's release: Rev C prints Hold and Whip, the JP '99 deck prints these.
+// The horse buttons' words follow the CABINET's release: Rev C prints Hold and Whip, the Japanese decks (DOC '99 and
+// DOC 2000, room-closing.js JP_ROOM_RELEASES) print these.
 export const PAD_COPY = Object.freeze({ en: Object.freeze({ hold: 'HOLD', whip: 'WHIP' }), ja: Object.freeze({ hold: '抑え', whip: 'ムチ' }) });
-export function padLangFor(release) { return release === 'doc99' ? 'ja' : 'en'; }
+export function padLangFor(release) { return release === 'doc99' || release === 'doc2k' ? 'ja' : 'en'; }
 
 /** The player's stored choice: true, false, or null (auto). Never throws. */
 export function readShowPad(storage) {

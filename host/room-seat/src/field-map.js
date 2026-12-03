@@ -45,6 +45,19 @@ const REV_C = Object.freeze({
   8: Object.freeze({ SEND: 0x0C3B9CA8, RX: 0x0C3B9EE8, SLOT: 576, PER_SLOT: 2, STOCK: Object.freeze([2, 2, 2, 2, 1, 1, 1, 1]) }),
 });
 
+// DOC 2000 (derbyo2k, edition J2K, link tag 4), found statically 2026-11-30 (Claude, DOC 2000 lane, doc-ops #1471,
+// research note research/doc2000-rooms/R2-race-words.md): the code that loads each Rev C word was matched in DOC 2000
+// (tools/rom-words.mjs code) and loads these; the literal counts around each agree. NODES and CNT at Rev C's plus
+// 0xDFA0 (CNT is the race-entry loop's table in the knowledge base, 0x0C22842C), PTRS at plus 0xDEF8 (15 of 15 table
+// words line up), RENDER at plus 0xCC80 (four sites, each beside the 160-byte stride), the send and RX slots at plus
+// 0xCD38 (station strides 816 and 576 as Rev C's). Proved on J2K by lab L4
+// (2026-12-01: the read-only pre-check on linked boards, then field room races at four and eight seats; PROVED_ON).
+const DOC2K = Object.freeze({
+  NODES: 0x0C2280D0, CNT: 0x0C22842C, PTRS: 0x0C2294FC, RENDER: 0x0C22F8E8,
+  4: Object.freeze({ SEND: 0x0C3C4A00, RX: 0x0C3C4D30, SLOT: 816, PER_SLOT: 3, STOCK: Object.freeze([3, 3, 3, 3]) }),
+  8: Object.freeze({ SEND: 0x0C3C69E0, RX: 0x0C3C6C20, SLOT: 576, PER_SLOT: 2, STOCK: Object.freeze([2, 2, 2, 2, 1, 1, 1, 1]) }),
+});
+
 // Rev D (link tag 5, edition RD): its own layout, proved 2026-11-30 (see the header).
 const REV_D = Object.freeze({
   NODES: 0x0C21CEFC, CNT: 0x0C21D258, PTRS: 0x0C21EA18, RENDER: 0x0C226078,
@@ -53,10 +66,13 @@ const REV_D = Object.freeze({
 });
 
 // By link tag (editions.js linkTag): 1 Rev C, 2 Rev C Rebalanced (the same RAM layout: B proved at eight seats, four
-// seats on B mapped on the same reasoning; B73 proved at four and eight seats, 2026-11-30), 5 Rev D (its own).
-const BY_TAG = new Map([[1, REV_C], [2, REV_C], [5, REV_D]]);
+// seats on B mapped on the same reasoning; B73 proved at four and eight seats, 2026-11-30), 4 DOC 2000, 5 Rev D (its
+// own).
+const BY_TAG = new Map([[1, REV_C], [2, REV_C], [4, DOC2K], [5, REV_D]]);
 // The editions each tag's map was proved on. A tag can name two editions (2: B and B73), and only these have a map.
-const PROVED_ON = new Map([[1, Object.freeze(['A'])], [2, Object.freeze(['B', 'B73'])], [5, Object.freeze(['RD'])]]);
+// Tag 4 (J2K) was proved at 4 and 8 seats on 2026-12-01 (doc-ops #1471 labs l4-4 and l4-8: the pre-check passed, the
+// field board fed every field, and each field race's results board matched its record).
+const PROVED_ON = new Map([[1, Object.freeze(['A'])], [2, Object.freeze(['B', 'B73'])], [4, Object.freeze(['J2K'])], [5, Object.freeze(['RD'])]]);
 
 // THE FIELD TABLE: one Int32 SharedArrayBuffer of 2 n words shared by the cabinet (lb-cabinet.js), the field board's
 // worker (lb-field-board.js) and the hub (lb-hub-worker.js runNet), n the ring's node count:

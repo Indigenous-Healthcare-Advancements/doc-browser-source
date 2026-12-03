@@ -28,8 +28,8 @@ export const INSERTED_HOLD_S = 600;
 // THE JAPANESE ROOM RELEASES (the editions.js family 'jp' as room releases): their seats never press CARD, their
 // game writes the card after every race it entered, and their lease may be L2 closing (doc-arcade
 // docs/rooms/jp-close-grace.md). The room server keys its closing hint and its eject on this list (manager.mjs). DOC
-// '99 (doc99) now; DOC 2000's lane adds its own release here, and nothing else.
-export const JP_ROOM_RELEASES = Object.freeze(['doc99']);
+// '99 (doc99) and DOC 2000 (doc2k, doc-ops #1471: its game writes the card after each race it entered, as DOC '99's).
+export const JP_ROOM_RELEASES = Object.freeze(['doc99', 'doc2k']);
 export const isJpRelease = (release) => JP_ROOM_RELEASES.includes(String(release || ''));
 // The save at a seat's end (section 4; section 11 for the Japanese games). No CARD is pressed on any game any more
 // (section 11 (b), checklist item 1: in this core the press reloads the card), so the save is the same on every
@@ -61,15 +61,23 @@ export const EJECT_GRACE_MIN_MS = 2000;
 export const EJECT_LEAD_MS = EJECT_SAVE_MS + DEADLINE_MARGIN_MS; // 29300
 export const JP_EJECT_GRACE_MAX_MS = JP_CLOSE_GRACE_S * 1000 - DEADLINE_MARGIN_MS; // 87000
 export const JP_EJECT_LEAD_MS = FINISH_RACE_MS + DEADLINE_MARGIN_MS; // 63300
+// DOC 2000 (doc2k) writes later than DOC '99: lab L2 (doc-ops #1471, 2026-12-03) measured its post-race write 40.2 to
+// 47.2 s into PHASE 8 (the race 5 write the latest, 46.7 and 47.2 s), past DOC '99's 45 s bound. Its own bound is 55 s
+// (about 8 s over the latest measured write); its G stays 90 s, which still holds the owed race, the save and the
+// margin. Every other release (DOC '99 included) keeps its numbers.
+export const DOC2K_POST_RACE_WRITE_MS = 55000;
+export const DOC2K_FINISH_RACE_MS = DOC2K_POST_RACE_WRITE_MS + SAVE_MS; // 70300
+export const DOC2K_EJECT_LEAD_MS = DOC2K_FINISH_RACE_MS + DEADLINE_MARGIN_MS; // 73300
 // THE BUDGETS BY FAMILY. graceS: G; saveMs: the seat's drain bound from its end (mp-seat.js ejectDrain, which keeps
-// its own floor); ejectGraceMaxMs and ejectLeadMs as above. DOC 2000 needs nothing here: its release joins
-// JP_ROOM_RELEASES.
+// its own floor); ejectGraceMaxMs and ejectLeadMs as above. DOC 2000 (doc2k) is a Japanese release with its own
+// later post-race write (DOC2K_EJECT_LEAD_MS above): the Japanese budget with that lead.
 export const CLOSE_BUDGETS = Object.freeze({
   other: Object.freeze({ graceS: CLOSE_GRACE_S, saveMs: EJECT_SAVE_MS, ejectGraceMaxMs: EJECT_GRACE_MAX_MS, ejectLeadMs: EJECT_LEAD_MS }),
   jp: Object.freeze({ graceS: JP_CLOSE_GRACE_S, saveMs: SAVE_MS, ejectGraceMaxMs: JP_EJECT_GRACE_MAX_MS, ejectLeadMs: JP_EJECT_LEAD_MS }),
+  doc2k: Object.freeze({ graceS: JP_CLOSE_GRACE_S, saveMs: SAVE_MS, ejectGraceMaxMs: JP_EJECT_GRACE_MAX_MS, ejectLeadMs: DOC2K_EJECT_LEAD_MS }),
 });
 // A room release's budget (unknown or absent: every other release's, the live numbers).
-export const closeBudget = (release) => (isJpRelease(release) ? CLOSE_BUDGETS.jp : CLOSE_BUDGETS.other);
+export const closeBudget = (release) => (String(release || '') === 'doc2k' ? CLOSE_BUDGETS.doc2k : isJpRelease(release) ? CLOSE_BUDGETS.jp : CLOSE_BUDGETS.other);
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const at = (v) => {

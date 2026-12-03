@@ -276,6 +276,25 @@ const CHANGE_ASKING_TEXT = 'Asking for your horses.';
 const CARD_OUT_LEAD = (name) => `The game has given ${name}'s card back. Take another horse, or keep ${name}.`;
 const CARD_OUT_TEXT = (name) => `The game has given ${name}'s card back.`;
 const READER_STUCK_TEXT = 'Your card could not be put back in the reader. Leave the seat and sit down again to go on with this horse.';
+// DOC 2000 GIVES THE CARD BACK AFTER EVERY RACE (lab L2 and L5, doc-ops #1471): the game ejects the card at the end of
+// each race the horse entered, and a member must put it back in for the next one. The page does that by itself
+// (autoReinsert below): it presses Insert card for the seat, checks that the game took the card (its STATE leaves the
+// attract screen's 0), and when the game did not, takes the card out of the reader and puts it back, so the game
+// sees a fresh insert. Lab finding behind it (L5 and multiboard run ri2, 2026-12-03): an insert the game does not take
+// leaves the core's reader holding the card while the game waits for a card to arrive, and every later press only
+// reloads it, so the seat sat out race after race until it was freed as idle.
+const REINSERT_RELEASES = new Set(['doc2k']);
+const REINSERT_TEXT = (name) => `The game has given ${name}'s card back. Putting it back in for the next race.`;
+const REINSERT_HELP_TEXT = (name) => `The game has given ${name}'s card back. Press Insert card to put it back in.`;
+// From the eject to the first press. Lab multiboard runs ri2 and ri3 (2026-12-03): a press 6.8 s after the eject was
+// not taken (the card sat unseen); presses 12 s, 32 s and 57 s after it were taken, and those horses entered the next
+// race. A press before the eject is only reloaded and then ejected.
+const REINSERT_FIRST_MS = 12000;
+const REINSERT_PRESS_MS = 200; // one press of Insert card
+const REINSERT_CHECK_MS = 5000; // a press the game took has its STATE off 0 by then (lab: within a frame or two)
+const REINSERT_OUT_MS = 1500; // the reader empty, and its Insert pressed with no card, before the card goes back
+const REINSERT_RETRY_MS = 10000; // between tries
+const REINSERT_HELP_AFTER = 3; // after this many tries the member is asked too (the page keeps trying)
 // A card that went in and that the game never took up (its STATE stayed at the attract screen's) is not "in the game"
 // after this long: Change horse is then not refused for it.
 const CARD_IDLE_MS = 30000;
@@ -461,6 +480,8 @@ const reader = { in: false, inAt: 0, outs: 0, empty: false };
 if (partyOn) window.seat.cardIn = () => !!reader.in;
 // The automatic chooser is on its way (cardCameOut): one at a time.
 let cardOutBusy = false;
+// The DOC 2000 re-insert under way (autoReinsert), or null.
+let reinsertRun = null;
 // #169: every leave goes through seatLeave (mp-seat-eject.js createSeatLeave). On a Japanese game (DOC '99) with a
 // card in, no CARD is pressed (section 11, checklist item 1): the card the game last wrote is already in the save
 // queue, and leave()'s card look takes any write not seen yet. Rev C: leave() as before. Every room seat end runs it
@@ -780,7 +801,7 @@ function filesAskShow(why = null) {
   if (filesAskUp()) { if (why) filesUi.status.textContent = why; return; }
   state.filesAsk = { up: true, at: Date.now() };
   const set = labGameSet(releaseEdition(handoff.release));
-  const label = handoff.release === 'revc' ? 'Rev C' : handoff.release === 'doc99' ? "DOC '99" : handoff.release === 'revcb' ? 'Rev C Rebalanced' : handoff.release === 'revd' ? 'Rev D' : '';
+  const label = handoff.release === 'revc' ? 'Rev C' : handoff.release === 'doc99' ? "DOC '99" : handoff.release === 'revcb' ? 'Rev C Rebalanced' : handoff.release === 'revd' ? 'Rev D' : handoff.release === 'doc2k' ? 'DOC 2000' : '';
   // Rev C Rebalanced (revcb, and revcb2's final recipe) runs from the stock Rev C files (editions.js filesFrom 'A'):
   // the player must not go looking for a "Rebalanced" file, so the panel says which files to choose.
   if (filesUi.text && (handoff.release === 'revcb' || handoff.release === 'revcb2')) filesUi.text.textContent = REVCB_FILES_TEXT;
@@ -841,7 +862,7 @@ async function onFilesPicked(ev = null) {
   const src = ev && ev.target && ev.target.files ? ev.target : input;
   const picked = ev && Array.isArray(ev.picked) ? ev.picked : Array.from(src.files || []);
   // The room seat picks the files of its hand-off's release (Rev C: A's
-  // drbyocwc.zip; DOC '99: J99's derbyoc.zip); its ticket's edition must
+  // drbyocwc.zip; DOC '99: J99's derbyoc.zip; DOC 2000: J2K's derbyo2k.zip); its ticket's edition must
   // agree (maybeStart). The lab seat: the seat ticket's edition (the room's
   // link tag), or the picked game file's own; a mismatch is refused, never
   // run as 'A'.
@@ -1083,7 +1104,7 @@ function maybeStart() {
   const canvas = document.getElementById('screen').transferControlToOffscreen();
   board = new Worker(new URL('./lb-board-worker.js', import.meta.url), { type: 'module' });
   const st = state.board;
-  // DOC '99 has no race_on word: its race flag comes from PHASE (mp-entry-watch.js racePhasesFor), so its station line
+  // DOC '99 and DOC 2000 have no race_on word: the race flag comes from PHASE (mp-entry-watch.js racePhasesFor), so its station line
   // says "Your race is running." as Rev C's does. Set before the board's first watch change.
   const racePhases = racePhasesFor(s.game);
   if (racePhases) st.counts.racePhases = racePhases;
@@ -1126,6 +1147,7 @@ function maybeStart() {
         }
         reader.outs++;
         state.cardOut = { at: Date.now(), gen: cardGen, n: reader.outs };
+        if (handoff && REINSERT_RELEASES.has(handoff.release)) autoReinsert(cardGen);
         break;
       // Every board 'error' is fatal (the core's start, the game's load, a
       // retro_run that threw), so a room seat ends as 'bug' with the plain
@@ -1212,7 +1234,7 @@ function cardNowIn() {
 let lineWritten = null; // the last line paintStationLine wrote
 let raceWas = { on: false, entered: false, overAt: null }; // the board's race flag as last seen, and when this seat's own race ended
 function paintStationLine() {
-  if (!handoff || state.roomEnd || state.phase !== 'seated' || state.warm || !state.hasCard || reader.empty) return;
+  if (!handoff || state.roomEnd || state.phase !== 'seated' || state.warm || !state.hasCard || reader.empty || reinsertRun) return;
   const c = state.board.counts;
   const on = !!c.raceOn;
   if (raceWas.on && !on) raceWas.overAt = raceWas.entered ? Date.now() : null;
@@ -2225,6 +2247,67 @@ async function cardCameOut(gen) {
     if (seatInput) { if (opened) seatInput.hold('card-out', false); else seatInput.unholdWhenIdle('card-out'); }
   }
 }
+// THE DOC 2000 RE-INSERT (REINSERT_RELEASES): after the game's own eject of the card the lease holds now, the page puts
+// it back. Each try: one press of Insert card (the seat's own input, so every hold still applies); the game took it
+// when its STATE leaves 0 within REINSERT_CHECK_MS. If not, the reader is emptied and Insert pressed with no card (the
+// core's reader then holds none), and the same card goes back in under a new generation, so the next press is a fresh
+// insert. It stops when the card is in, or when the seat is no longer simply seated with this card (a leave, an end,
+// a horse change, another card). The line says what is happening; after REINSERT_HELP_AFTER tries it asks the member
+// to press Insert card as well.
+function reinsertOff(run) {
+  return reinsertRun !== run || !!state.roomEnd || state.phase !== 'seated' || !!state.raceFinish || swapRun !== null || session !== run.session || state.otherHorse || !state.hasCard || boardDead || !board || (chooser && chooser.isOpen());
+}
+const gameTookCard = () => { const st = state.board.counts.state; return Number.isInteger(st) && st !== 0; };
+async function pressCard() {
+  if (!seatInput || !seatInput.padPress('card')) return false;
+  await new Promise((res) => setTimeout(res, REINSERT_PRESS_MS));
+  seatInput.padRelease('card');
+  return true;
+}
+async function autoReinsert(gen) {
+  const s = session;
+  if (reinsertRun || !s || !state.hasCard || state.roomEnd || state.phase !== 'seated' || sessions.owner(gen) !== s) return;
+  const run = { session: s, tries: 0, at: Date.now(), done: null };
+  reinsertRun = run;
+  state.reinsert = { at: run.at, tries: 0, done: null };
+  const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+  // (Not lineWritten: the station line must not replace these while the card is going back in.)
+  const say = (t) => { if (!state.roomEnd && !reinsertOff(run)) msg.textContent = t; };
+  try {
+    say(REINSERT_TEXT(horseNow()));
+    await wait(REINSERT_FIRST_MS);
+    while (!reinsertOff(run)) {
+      if (gameTookCard()) { run.done = 'in'; break; }
+      run.tries++;
+      state.reinsert.tries = run.tries;
+      if (run.tries > REINSERT_HELP_AFTER) say(REINSERT_HELP_TEXT(horseNow()));
+      if (await pressCard()) {
+        const until = Date.now() + REINSERT_CHECK_MS;
+        while (Date.now() < until && !reinsertOff(run) && !gameTookCard()) await wait(250);
+        if (reinsertOff(run)) break;
+        if (gameTookCard()) { run.done = 'in'; break; }
+        // Not taken: the reader out (Insert with no card), then the same card back in for a fresh insert.
+        if (await emptyReader()) {
+          await pressCard();
+          await wait(REINSERT_OUT_MS);
+          if (reinsertOff(run)) { if (reader.empty && !state.roomEnd && session === s) await refillReader(s, { quiet: true }); break; }
+          if (!(await refillReader(s, { quiet: true }))) { run.done = 'reader'; break; }
+        }
+      }
+      await wait(REINSERT_RETRY_MS);
+    }
+  } catch (err) {
+    notePageError(`card back in (${reportText(String(err && err.message ? err.message : err), 60)})`);
+  } finally {
+    if (reinsertRun === run) reinsertRun = null;
+    state.reinsert.done = run.done || 'stopped';
+    if (run.done === 'in') {
+      if (!reader.in) { reader.in = true; reader.inAt = Date.now(); }
+      if (!state.roomEnd && (msg.textContent === REINSERT_TEXT(horseNow()) || msg.textContent === REINSERT_HELP_TEXT(horseNow()))) { msg.textContent = SWAP_TEXT.cardNowIn(horseNow()); lineWritten = msg.textContent; }
+      paintStationLine();
+    }
+  }
+}
 // The calls of one change (room-seat-swap.js runHorseSwap).
 function swapDeps(run, pick) {
   const old = run.old;
@@ -2651,7 +2734,7 @@ function reportSnapshot() {
   const stats = guard(() => seatStats({ state, rates: { link: linkRate.rate(), board: boardRate.rate() } }), {});
   const seatNow = guard(() => seatState({ state, extra: {
     link_open: linkOpen, started, board_dead: boardDead, card_gen: cardGen, board_gen: boardGen, new_card: newCard, race: guard(() => raceWatch.view()), race_finish: state.raceFinish || null,
-    input_held: seatInput ? seatInput.held() : null, reader: { in: reader.in, outs: reader.outs, empty: reader.empty },
+    input_held: seatInput ? seatInput.held() : null, reader: { in: reader.in, outs: reader.outs, empty: reader.empty }, reinsert: state.reinsert || null,
     saves_hold: savesHold, saves_paused: savesPaused, saves_owed: guard(() => allOwed()),
     lease: lease ? { state: guard(() => lease.state()), trouble: guard(() => lease.trouble()), time_left_ms: guard(() => Math.round(lease.timeLeft())), ...guard(() => reportFacts(lease.stats, { depth: 0 }), {}) } : null,
     swap_running: !!swapRun, chooser_asking: chooserAsking,
