@@ -286,10 +286,19 @@ const READER_STUCK_TEXT = 'Your card could not be put back in the reader. Leave 
 const REINSERT_RELEASES = new Set(['doc2k']);
 const REINSERT_TEXT = (name) => `The game has given ${name}'s card back. Putting it back in for the next race.`;
 const REINSERT_HELP_TEXT = (name) => `The game has given ${name}'s card back. Press Insert card to put it back in.`;
-// From the eject to the first press. Lab multiboard runs ri2 and ri3 (2026-12-03): a press 6.8 s after the eject was
-// not taken (the card sat unseen); presses 12 s, 32 s and 57 s after it were taken, and those horses entered the next
-// race. A press before the eject is only reloaded and then ejected.
-const REINSERT_FIRST_MS = 12000;
+// WHEN TO PRESS (doc-ops #1471, the sit-out check 2026-12-03, 11 timed presses in a 4-seat lab room plus the
+// multiboard runs). DOC 2000 opens the next race's entry at PHASE 1, 1.0 to 1.9 s after its eject (once 3.8 s), and
+// closes it about 11 s (660 board frames) after PHASE 1. Its reader takes a card only from about 8.5 s after the eject:
+// presses 6.8 s and 8.1 s after it were not taken (the card sat unseen), presses 8.6 s to 12.0 s after it (up to
+// 10.4 s after PHASE 1) were taken and the horse entered at once (STATE 6). A card taken after the close waits at
+// STATE 3 and sits the race out. The old fixed press 12 s after the eject fell on the close: in the rerun 4 of 23
+// hand-backs read at STATE 3 and sat out (races 3, 5 and 8). So the first press is REINSERT_AFTER_PHASE1_MS after this
+// seat's own PHASE 1, never sooner than REINSERT_MIN_MS after the eject; if PHASE 1 is not seen within
+// REINSERT_PHASE_WAIT_MS of the eject, it is taken as REINSERT_PHASE_GUESS_MS after the eject.
+const REINSERT_AFTER_PHASE1_MS = 8500;
+const REINSERT_MIN_MS = 9000;
+const REINSERT_PHASE_WAIT_MS = 4000;
+const REINSERT_PHASE_GUESS_MS = 1500;
 const REINSERT_PRESS_MS = 200; // one press of Insert card
 const REINSERT_CHECK_MS = 5000; // a press the game took has its STATE off 0 by then (lab: within a frame or two)
 const REINSERT_OUT_MS = 1500; // the reader empty, and its Insert pressed with no card, before the card goes back
@@ -1119,7 +1128,11 @@ function maybeStart() {
       case 'sample': if (homeSpeed) homeSpeedLook(m.f); st.samples.push({ f: m.f, status: m.status }); if (st.samples.length > 2000) st.samples.shift(); if (state.phase === 'linking' && parseInt(m.status.comm2 || '0', 16) >> 8 === settings.seats) { state.phase = 'seated'; if (!state.warm) stationMine = true; board.postMessage({ type: 'card-base' }); } break;
       case 'watch':
         st.watch.push(...m.changes);
-        for (const w of m.changes) countWatch(st.counts, w);
+        for (const w of m.changes) {
+          countWatch(st.counts, w);
+          // The time this seat's game opened a race's entry (PHASE 1): the DOC 2000 re-insert presses by it.
+          if (w[1] === 'phase' && Number.isInteger(w[2]) && (w[2] & 0xff) === 1) st.phase1At = Date.now();
+        }
         break;
       case 'card-write': {
         writeSeq++;
@@ -2275,7 +2288,12 @@ async function autoReinsert(gen) {
   const say = (t) => { if (!state.roomEnd && !reinsertOff(run)) msg.textContent = t; };
   try {
     say(REINSERT_TEXT(horseNow()));
-    await wait(REINSERT_FIRST_MS);
+    // The first press: REINSERT_AFTER_PHASE1_MS after this race's PHASE 1 (seen after, or just before, the eject).
+    const phase1 = () => (Number.isFinite(state.board.phase1At) && state.board.phase1At >= run.at - 3000 ? state.board.phase1At : null);
+    while (!reinsertOff(run) && phase1() === null && Date.now() - run.at < REINSERT_PHASE_WAIT_MS) await wait(100);
+    const firstAt = Math.max(run.at + REINSERT_MIN_MS, (phase1() ?? run.at + REINSERT_PHASE_GUESS_MS) + REINSERT_AFTER_PHASE1_MS);
+    state.reinsert.phase1 = phase1() !== null;
+    await wait(Math.max(0, firstAt - Date.now()));
     while (!reinsertOff(run)) {
       if (gameTookCard()) { run.done = 'in'; break; }
       run.tries++;
