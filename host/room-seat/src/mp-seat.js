@@ -1914,6 +1914,9 @@ function newHorseCreated({ name }) {
   state.hasCard = true;
   if (n.held) { n.held = false; if (seatInput) seatInput.unholdWhenIdle('new-horse'); }
   if (!state.roomEnd) { msg.textContent = `${n.name ? horseLabel(session.view, n.name) : 'Your new horse'} ${NEW_HORSE_SAVED_TEXT}`; newHorseSavedLine = msg.textContent; }
+  // DOC 2000 (doc-ops #1471): the game gave the brand-new card back before its first save landed. The eject's own
+  // re-insert did nothing then (the seat had no horse yet), so the card goes back in now, timed from that eject.
+  if (handoff && REINSERT_RELEASES.has(handoff.release) && state.cardOut && state.cardOut.gen === cardGen && !reader.in && !reader.empty) autoReinsert(cardGen, state.cardOut.at);
 }
 // The first save was refused for the card itself (409 race_count, 422, or another held answer): said plainly; the
 // queue holds the write and tries nothing more; the buttons stay off (the horse cannot race), Leave still works.
@@ -2277,10 +2280,11 @@ async function pressCard() {
   seatInput.padRelease('card');
   return true;
 }
-async function autoReinsert(gen) {
+// outAt: when the game gave the card back (a new horse's first eject, put back once its first save has landed); else now.
+async function autoReinsert(gen, outAt = Date.now()) {
   const s = session;
   if (reinsertRun || !s || !state.hasCard || state.roomEnd || state.phase !== 'seated' || sessions.owner(gen) !== s) return;
-  const run = { session: s, tries: 0, at: Date.now(), done: null };
+  const run = { session: s, tries: 0, at: outAt, done: null };
   reinsertRun = run;
   state.reinsert = { at: run.at, tries: 0, done: null };
   const wait = (ms) => new Promise((res) => setTimeout(res, ms));
