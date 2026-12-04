@@ -29,7 +29,9 @@ export const INSERTED_HOLD_S = 600;
 // game writes the card after every race it entered, and their lease may be L2 closing (doc-arcade
 // docs/rooms/jp-close-grace.md). The room server keys its closing hint and its eject on this list (manager.mjs). DOC
 // '99 (doc99) and DOC 2000 (doc2k, doc-ops #1471: its game writes the card after each race it entered, as DOC '99's).
-export const JP_ROOM_RELEASES = Object.freeze(['doc99', 'doc2k']);
+// DOC II Japanese (doc2, doc-ops #1472) joins with the same Japanese room rules (approved by John R Reeves III, MHA,
+// 2026-12-04). DOC II English (doc2en) is not on this list.
+export const JP_ROOM_RELEASES = Object.freeze(['doc99', 'doc2k', 'doc2']);
 export const isJpRelease = (release) => JP_ROOM_RELEASES.includes(String(release || ''));
 // The save at a seat's end (section 4; section 11 for the Japanese games). No CARD is pressed on any game any more
 // (section 11 (b), checklist item 1: in this core the press reloads the card), so the save is the same on every

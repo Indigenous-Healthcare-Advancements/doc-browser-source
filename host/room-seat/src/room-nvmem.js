@@ -15,8 +15,11 @@
 //                Club edition's title starts with " DERBY" (read from the boot headers of drbyocwc, derbyocw, derbyoc
 //                and derbyo2k in the lab, 2026-11-22), and a room's board0 is the master of its pair, so board0 reads
 //                the -main name. The board worker checks it after the load (the copy must equal what was written).
-//   EEPROM       read when the JVS board is made (at the game load) from <save dir>/reicast/<game file name>.eeprom,
-//                and written to that file at once on every EEPROM write.
+//   EEPROM       read when the JVS board is made (at the game load), and written at once on every EEPROM write,
+//                under the same rule as the battery RAM: <save dir>/reicast/<game file name>-main.eeprom on the master
+//                of a multiboard pair of a " DERBY" game, else <game file name>.eeprom (Flycast f6dead8c3 and 8542ff2dc,
+//                maple_jvs.cpp MIEImpl::getEepromPath; a core without them used <game file name>.eeprom on every
+//                board). So board0 reads and writes the -main name.
 //   A graphics partner (settings.naomi.slave) reads and writes neither.
 // The game file name keeps its extension (drbyocwc.zip-main.nvmem), as the card path does (card-store.js).
 //
@@ -64,10 +67,10 @@ export function coreNvmemPath(saveDir, gameFileName, { main = true } = {}) {
   if (!okName(gameFileName)) throw new Error('bad game file name');
   return `${saveDir}/reicast/${gameFileName}${main ? '-main.nvmem' : '.nvmem'}`;
 }
-/** Where the core reads and writes its EEPROM. */
-export function coreEepromPath(saveDir, gameFileName) {
+/** Where the core reads and writes its EEPROM (main: the master of a multiboard pair of a " DERBY" game, as for the battery RAM). */
+export function coreEepromPath(saveDir, gameFileName, { main = true } = {}) {
   if (!okName(gameFileName)) throw new Error('bad game file name');
-  return `${saveDir}/reicast/${gameFileName}.eeprom`;
+  return `${saveDir}/reicast/${gameFileName}${main ? '-main.eeprom' : '.eeprom'}`;
 }
 
 /** Why these are not a room's memory files, or null. eeprom may be null (the game wrote none). */

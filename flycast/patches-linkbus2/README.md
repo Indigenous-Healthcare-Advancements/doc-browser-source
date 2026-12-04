@@ -4,9 +4,12 @@ Copyright (C) 2026 John R Reeves III. GPL-2.0-or-later, like the code it carries
 
 Applied with `git am` on top of `../patches/` (commit 4cb999d50434), the
 first ten patches give commit b3e207a43bcf (tree 9369df86118d), the source of
-the five-board core served at `/pilot`. All eleven give commit 9f61211c3583
-(tree a3a343d0e871), the source of the room seat core (`../../SOURCE.md`
-section 10).
+the five-board core served at `/pilot`. The first eleven give commit
+9f61211c3583 (tree a3a343d0e871), the source of the room seat core of
+`../../SOURCE.md` section 10. All sixteen give commit 2026f7f79b77 (tree
+0dc01f479274), the source of the room seat core that also runs DOC II
+(section 11; patches 0012 to 0016 are applied with the committer dates
+that section gives).
 They add LinkBus: a seam for the NAOMI M3 comm board ring and the multiboard
 bank, so that the five boards of a linked cabinet can run in one browser page
 (one core per worker) and talk through SharedArrayBuffer mailboxes instead of
@@ -25,6 +28,11 @@ UDP sockets and OS shared memory. How to apply and build: `../../SOURCE.md`.
 | 0009 | linkbus: vblank barrier; loud snapshot failures |
 | 0010 | linkbus: accept the J99 (3), J2K (4) and RD (5) edition tags |
 | 0011 | addrspace: keep the SH4 context block across setPlatform (no nvmem) |
+| 0012 | naomi: derbyoc2 support; fix EEPROM mismatch with multiboard slaves (upstream Flycast f6dead8c39) |
+| 0013 | naomi: network QoL improvements; fix JVS EEPROM regression (upstream Flycast 8542ff2dc4) |
+| 0014 | linkbus: follow upstream's rename SetNaomiNetworkConfig to setNaomiNetworkConfig (build fix) |
+| 0015 | linkbus: accept the DOC II (D2, 6) edition tag |
+| 0016 | naomi: keep the shipped default EEPROMs (naomi_roms_eeprom.h as at 9f61211c3) |
 
 The host side of the link is `host/shim/linkbus_shim.cpp` and
 `host/src/lb-*.js`.

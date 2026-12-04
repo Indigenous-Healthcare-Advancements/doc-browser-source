@@ -26,6 +26,25 @@
 // logs and internal labels use those. B73's recipe is room only as well: it
 // is registered by edition-b73.js, which the stable game never imports.
 //
+// D2 is DOC II Japanese (derbyoc2, the stock files; doc-ops #1472, plan
+// 04-doc2.md item A1): a ROOM edition only, like B73 (house rooms, never the
+// stable game or a player's own host, PARITY-PLAN), so doc-arcade's
+// browserEdition.ts does not carry it. Its family is 'doc2': DOC II horses
+// never mix with the 'eng' or 'jp' families. Link tag 6: the core 2026f7f79
+// (core-pin.js SHIPPED_CORE, approved by John R Reeves III, MHA 2026-12-03)
+// accepts it; the earlier core 9f61211c3 refused it.
+// D2E is DOC II English (release doc2en, doc-ops #1472): the member's own
+// English DOC II set, the one the cabinets and DOC Host 3.3.0 run, under the
+// same file name derbyoc2.zip. Only its program member (epr-22306b.ic22,
+// the English text patch) differs from D2's stock set; the eleven mask ROMs
+// are the same files (game-pin.js set "D2E"). Same family 'doc2' and the same
+// link tag 6 as D2. A stock edition's link carries the fixed session tag, so
+// what keeps a D2 room and a D2E room apart is the room server: each release
+// has its own room, its own folder and file (config.mjs refuses doc2 and
+// doc2en on one game path) and each seat checks its own files against its
+// own set (game-check.js).
+// Room only, like D2.
+//
 // A new edition registers by flipping `buildable` to true here and in
 // doc-arcade, in its own lane's PR, once its port works. Until then the game
 // refuses it everywhere (rom-setup.js editionProblem 'not-built'), it has no
@@ -53,6 +72,8 @@ export const EDITION_REGISTRY = Object.freeze([
   row({ id: 'J99', name: "DOC '99", release: 'derbyoc', build: 'stock', filesFrom: 'J99', linkTag: 3, family: 'jp', buildable: false, manifest: null }),
   row({ id: 'J2K', name: 'DOC 2000', release: 'derbyo2k', build: 'stock', filesFrom: 'J2K', linkTag: 4, family: 'jp', buildable: false, manifest: null }),
   row({ id: 'RD', name: 'Rev D', release: 'derbyocw', build: 'stock', filesFrom: 'RD', linkTag: 5, family: 'eng', buildable: false, manifest: null }),
+  row({ id: 'D2', name: 'DOC II Japanese', release: 'derbyoc2', build: 'stock', filesFrom: 'D2', linkTag: 6, family: 'doc2', buildable: false, manifest: null }),
+  row({ id: 'D2E', name: 'DOC II English', release: 'derbyoc2', build: 'stock', filesFrom: 'D2E', linkTag: 6, family: 'doc2', buildable: false, manifest: null }),
 ]);
 
 const BY_ID = new Map(EDITION_REGISTRY.map((e) => [e.id, e]));
@@ -61,7 +82,7 @@ export const EDITION_IDS = Object.freeze(EDITION_REGISTRY.map((e) => e.id));
 /** The editions this build of the game can run, in registry order. */
 export const BUILDABLE = Object.freeze(EDITION_REGISTRY.filter((e) => e.buildable).map((e) => e.id));
 /** Room editions only (see the header): the room page and the room seat run them, the stable game never does. */
-export const ROOM_ONLY_EDITIONS = Object.freeze(['B73']);
+export const ROOM_ONLY_EDITIONS = Object.freeze(['B73', 'D2', 'D2E']);
 /** The editions the /pilot stable game runs and its card store holds: BUILDABLE less the room-only ones (A and B). */
 export const STABLE_EDITIONS = Object.freeze(BUILDABLE.filter((id) => !ROOM_ONLY_EDITIONS.includes(id)));
 

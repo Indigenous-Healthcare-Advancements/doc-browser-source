@@ -55,6 +55,11 @@
 //   refused      a first save the route refuses for the card itself (409 race_count: the card already carries a
 //                race; 422: it failed the birth check) is held like any refused write, never retried, and told to
 //                the page (onFirstRefused) so the member reads why in plain words. A later write is a new first save.
+//   torn         DOC II (doc-ops #1472): the game writes a new horse's card part way through making it (its career
+//                before its name), and the lobby refuses that card 409 as torn (doc-arcade host-stable doc2IsTorn:
+//                "The game is still writing this horse's card ..."; code card_torn where the route sends one). Not a
+//                refusal of the horse: told to the page as why 'torn' (held like the rest, never retried), and the
+//                game's next write, once the horse is made, is the first save that lands (lab jp4j 2026-12-04).
 //
 // THE OTHER HORSE (the answer's code 'other_horse', on a held answer; doc-arcade sends it with its 422). The card the
 // game wrote is not this lease's horse: the member made a new horse in the game on this seat, and the game wrote it
@@ -63,6 +68,9 @@
 // not landed: that refusal is its first save's (onFirstRefused), so the two never both fire for one answer.
 
 export const HOST_STABLE_API = '/api/connector/host-stable';
+// A 409 body that says the card is torn (DOC II: the game is still writing it). The route's code where it sends one,
+// else its words (doc-arcade host-stable's torn refusal names no code today).
+export const isTornCard = (b) => !!b && (b.code === 'card_torn' || b.lease_error === 'card_torn' || (typeof b.error === 'string' && /still writing this horse's card/i.test(b.error)));
 export const REQUEST_TIMEOUT_MS = 15000;
 export const RECONNECT_MS = 5000;
 const RETRY_STATUS = new Set([502, 503, 504]);
@@ -185,7 +193,7 @@ export function createSaveQueue({
   function sawFirstRefused(item, r) {
     if (created) return;
     const b = r && r.body ? r.body : {};
-    const why = r.status === 409 && (b.lease_error === 'race_count' || b.error === 'race_count' || b.code === 'race_count') ? 'race_count' : r.status === 422 ? 'rejected' : 'refused';
+    const why = r.status === 409 && (b.lease_error === 'race_count' || b.error === 'race_count' || b.code === 'race_count') ? 'race_count' : r.status === 409 && isTornCard(b) ? 'torn' : r.status === 422 ? 'rejected' : 'refused';
     stats.firstRefused = { seq: item.seq, status: r.status, why };
     try { onFirstRefused({ seq: item.seq, status: r.status, why }); } catch { /* the page's */ }
   }

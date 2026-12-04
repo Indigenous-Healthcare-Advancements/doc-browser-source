@@ -41,7 +41,7 @@ import { peekTicket } from './mp-wire.js';
 import { pageAllowlist, createLanAllowlist } from './mp-lan.js';
 import { openSignal, createPeerLink } from './mp-rtc.js';
 import { parseAutoLeave, createAutoLeave, seatReportOf, newWatchCounts, countWatch } from './mp-seat-auto.js';
-import { racePhasesFor } from './mp-entry-watch.js';
+import { racePhasesFor, isLinkedStatus } from './mp-entry-watch.js';
 import { createGameCache, playerGameFiles } from './mp-game-cache.js';
 import { parseNetem, createNetem } from './mp-netem.js';
 import { encodeSeatReport, reportText } from './mp-wire.js';
@@ -240,6 +240,10 @@ const NEW_HORSE_REFUSED_TEXT = {
   rejected: 'Your new horse could not be saved: its card did not pass the checks. It cannot race from this seat. Please leave the seat and tell the staff.',
   refused: 'Your new horse could not be saved. It cannot race from this seat. Please leave the seat and tell the staff.',
 };
+// DOC II (doc-ops #1472, lab jp4j 2026-12-04): the game wrote the new horse's card part way through making it (the
+// lobby's torn card). Nothing is wrong: the buttons come back so the member can finish the horse (its name, its
+// colours), and the game's next write saves it.
+const NEW_HORSE_TORN_TEXT = 'New horse: finish making your horse in the game. It is saved when the game writes its card again.';
 // ...and once the seat has ended with that write still owed (showHeld): kept for the staff, in the stash.
 const NEW_HORSE_KEPT_TEXT = 'Your new horse could not be saved. Its card is kept in this browser for the staff to check. Please tell the staff.';
 // THE OTHER HORSE (room-save-queue.js onOtherHorse: a save refused with the code 'other_horse'). The card in this
@@ -810,7 +814,7 @@ function filesAskShow(why = null) {
   if (filesAskUp()) { if (why) filesUi.status.textContent = why; return; }
   state.filesAsk = { up: true, at: Date.now() };
   const set = labGameSet(releaseEdition(handoff.release));
-  const label = handoff.release === 'revc' ? 'Rev C' : handoff.release === 'doc99' ? "DOC '99" : handoff.release === 'revcb' ? 'Rev C Rebalanced' : handoff.release === 'revd' ? 'Rev D' : handoff.release === 'doc2k' ? 'DOC 2000' : '';
+  const label = handoff.release === 'revc' ? 'Rev C' : handoff.release === 'doc99' ? "DOC '99" : handoff.release === 'revcb' ? 'Rev C Rebalanced' : handoff.release === 'revd' ? 'Rev D' : handoff.release === 'doc2k' ? 'DOC 2000' : handoff.release === 'doc2' ? 'DOC II' : handoff.release === 'doc2en' ? 'DOC II English' : '';
   // Rev C Rebalanced (revcb, and revcb2's final recipe) runs from the stock Rev C files (editions.js filesFrom 'A'):
   // the player must not go looking for a "Rebalanced" file, so the panel says which files to choose.
   if (filesUi.text && (handoff.release === 'revcb' || handoff.release === 'revcb2')) filesUi.text.textContent = REVCB_FILES_TEXT;
@@ -1125,7 +1129,7 @@ function maybeStart() {
     switch (m.type) {
       case 'ready': st.ready = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } link.postMessage({ type: 'start' }); state.phase = 'linking'; break;
       case 'loaded': st.loaded = true; break;
-      case 'sample': if (homeSpeed) homeSpeedLook(m.f); st.samples.push({ f: m.f, status: m.status }); if (st.samples.length > 2000) st.samples.shift(); if (state.phase === 'linking' && parseInt(m.status.comm2 || '0', 16) >> 8 === settings.seats) { state.phase = 'seated'; if (!state.warm) stationMine = true; board.postMessage({ type: 'card-base' }); } break;
+      case 'sample': if (homeSpeed) homeSpeedLook(m.f); st.samples.push({ f: m.f, status: m.status }); if (st.samples.length > 2000) st.samples.shift(); if (state.phase === 'linking' && isLinkedStatus(m.status.comm2 || '0', settings.seats, s.game)) { state.phase = 'seated'; if (!state.warm) stationMine = true; board.postMessage({ type: 'card-base' }); } break;
       case 'watch':
         st.watch.push(...m.changes);
         for (const w of m.changes) {
@@ -1156,6 +1160,12 @@ function maybeStart() {
           reader.in = false;
           // (A "still in the game" line is no longer true.)
           if (!state.roomEnd && msg.textContent === SWAP_TEXT.cardIn(horseNow())) msg.textContent = CARD_OUT_TEXT(horseNow());
+          // The station's own line ("[name]'s card is in the game. The race is over.") is no longer true either. Where
+          // the page does nothing by itself after the game's eject (not Rev C's chooser, not the DOC 2000 re-insert), it
+          // says what to do: Insert card (DOC II lab jp4k, 2026-12-04: the game's menu timer took QUIT after a race and
+          // the line went on saying the card was in the game; lab jp8l: a new horse's "is saved. You can enter the next
+          // race." stayed up the same way).
+          else if (!state.roomEnd && handoff && handoff.release !== 'revc' && !REINSERT_RELEASES.has(handoff.release) && (msg.textContent === lineWritten || msg.textContent === newHorseSavedLine || msg.textContent === SWAP_TEXT.cardNowIn(horseNow()))) { msg.textContent = SWAP_TEXT.done(horseNow()); lineWritten = null; }
           cardCameOut(cardGen);
         }
         reader.outs++;
@@ -1924,6 +1934,13 @@ function newHorseRefused({ status, why }) {
   const n = state.newHorse;
   if (!n || n.created) return;
   n.refused = { status, why };
+  // A torn card (DOC II): the horse is not made yet. Its buttons come back (the hold was for a save in flight). Every
+  // DOC II new horse writes one (lab jp4t), so it is not a page error.
+  if (why === 'torn') {
+    if (n.held) { n.held = false; if (seatInput) seatInput.unholdWhenIdle('new-horse'); }
+    if (!state.roomEnd) msg.textContent = NEW_HORSE_TORN_TEXT;
+    return;
+  }
   notePageError(`new horse save refused (${status} ${why})`);
   if (!state.roomEnd) msg.textContent = NEW_HORSE_REFUSED_TEXT[why] || NEW_HORSE_REFUSED_TEXT.refused;
 }

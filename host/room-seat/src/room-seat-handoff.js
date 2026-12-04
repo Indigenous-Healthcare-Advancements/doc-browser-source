@@ -183,9 +183,10 @@ export function validRoomSeatHandoff(h, now = Date.now(), expect) {
   const home = !!(expect && expect.home);
   // The room releases a seat can be handed: Rev C, DOC '99, Rev C Rebalanced (revcb, edition B, and revcb2, the
   // final D-073 recipe, edition B73: each built in page memory from the stock Rev C files) and Rev D (revd, edition
-  // RD, its own stock files, doc-ops #1469) and DOC 2000 (doc2k, edition J2K, its own stock files, doc-ops #1471; core-pin.js
+  // RD, its own stock files, doc-ops #1469), DOC 2000 (doc2k, edition J2K, its own stock files, doc-ops #1471) and DOC II
+  // (doc2 Japanese and doc2en English, editions D2 and D2E, each its own derbyoc2.zip, doc-ops #1472; core-pin.js
   // releaseEdition and seatEdition).
-  if (x.release !== 'doc99' && x.release !== 'revc' && x.release !== 'revcb' && x.release !== 'revcb2' && x.release !== 'revd' && x.release !== 'doc2k') return false;
+  if (x.release !== 'doc99' && x.release !== 'revc' && x.release !== 'revcb' && x.release !== 'revcb2' && x.release !== 'revd' && x.release !== 'doc2k' && x.release !== 'doc2' && x.release !== 'doc2en') return false;
   if (!str('cabinet_id') || !str('lease_expires_at') || !str('rom') || typeof x.horse_name !== 'string') return false;
   // A new horse (roomSeatHandoff.ts checklist item 6): new_horse is true or absent, never anything else.
   if (x.new_horse !== undefined && x.new_horse !== true) return false;
