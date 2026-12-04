@@ -5,8 +5,8 @@ Copyright (C) 2026 John R Reeves III. GPL-2.0-or-later.
 The page a player opens to take one seat in a shared room: the player's own
 game board runs in the player's browser and is linked to a room that runs the
 rest of the cabinet. This folder is the page exactly as it is served, copied
-from doc-web commit b8c9041 (b8c904172e3b9e16d275015316e752824da48db0,
-2026-12-03): the page and 60 modules. There is no build step; the modules are
+from doc-web commit 29bf066 (29bf06648a52c68d4e3f8615f7313ef94dc12e53,
+2026-12-04): the page and 60 modules. There is no build step; the modules are
 served as written.
 
 ## Served layout
@@ -15,7 +15,7 @@ served as written.
 |---|---|
 | the seat page | `mp-seat.html` |
 | `src/*.js` | `src/*.js` |
-| `src/core/flycast_libretro.{js,wasm}` | the five-board core with Flycast patch 0011, linked with the `shim_nvmem_copy` export (`../../SOURCE.md` sections 9 and 10); `src/core-pin.js` holds its two SHA-256 digests and the page refuses any other core |
+| `src/core/flycast_libretro.{js,wasm}` | the five-board core with Flycast patches 0011 to 0016, linked with the `shim_nvmem_copy` export (`../../SOURCE.md` sections 9 to 11); `src/core-pin.js` holds its two SHA-256 digests and the page refuses any other core |
 
 The page needs cross-origin isolation (COOP `same-origin`, COEP
 `require-corp`) for SharedArrayBuffer.

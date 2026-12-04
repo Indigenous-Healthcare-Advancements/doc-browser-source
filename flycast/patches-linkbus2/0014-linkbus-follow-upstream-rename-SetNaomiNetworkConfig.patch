@@ -1,0 +1,34 @@
+From bdb8e876135c3795eaf1052fa248fd06aae7d06d Mon Sep 17 00:00:00 2001
+From: John R Reeves III <johnreevesiii@outlook.com>
+Date: Thu, 3 Dec 2026 10:53:13 -0800
+Subject: [PATCH 14/16] linkbus: follow upstream rename SetNaomiNetworkConfig
+ -> setNaomiNetworkConfig
+
+Upstream 8542ff2dc (cherry-picked above) renamed SetNaomiNetworkConfig to
+setNaomiNetworkConfig and gave it a third parameter (satellite, default
+false). LinkBusHandshake (a59d5b2d2) still called the old name, so the
+libretro build failed in net_handshake.cpp. Same call, same arguments;
+satellite stays false, as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFmtaYCt6fGDRLoTGR8DWR
+---
+ core/network/net_handshake.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/core/network/net_handshake.cpp b/core/network/net_handshake.cpp
+index 8d8b93d0b..6d0fa728b 100644
+--- a/core/network/net_handshake.cpp
++++ b/core/network/net_handshake.cpp
+@@ -76,7 +76,7 @@ public:
+ 	LinkBusHandshake()
+ 	{
+ 		const linkbus::RingRole role = linkbus::ringBackend()->role();
+-		SetNaomiNetworkConfig(role.slotId, role.slotCount);
++		setNaomiNetworkConfig(role.slotId, role.slotCount);
+ 	}
+ 
+ 	std::future<bool> start() override {
+-- 
+2.56.0.windows.3
+

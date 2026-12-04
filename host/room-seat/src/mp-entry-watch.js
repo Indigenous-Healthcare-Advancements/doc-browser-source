@@ -17,6 +17,73 @@ export const REVC_GAME = 'drbyocwc.zip';
 export const DOC99_GAME = 'derbyoc.zip';
 export const REVD_GAME = 'derbyocw.zip';
 export const DOC2K_GAME = 'derbyo2k.zip';
+// DOC II (derbyoc2, editions D2 and D2E, doc-ops #1472). Its PHASE, STATE, entry latch and RX bases are NOT known yet:
+// DOC II's program is a later code generation (its data literals are P1 addresses, 0x8Cxxxxxx, and the pair rule of
+// tools/rom-words.mjs finds no PHASE/STATE pair), and the lab word watch of 2026-12-04 (Smolcomp d2w1, 14,000 frames,
+// three race cycles at 4 seats) found only the link block's own state words (0x0C434A70 and 0x0C434A74: 0, 1, 2), not a
+// Rev C style PHASE with lobby, race and results values. So a DOC II room watches NOTHING: no Rev C fallback (Rev C's
+// addresses mean something else in DOC II's memory), its master PHASE stays unknown, no seat is admitted (mp-room.js
+// atLobby) and no race is counted. The doc2 and doc2en rows stay closed until a lab pins these words.
+export const DOC2_GAME = 'derbyoc2.zip';
+// The high byte of a linked board's comm2: the station count the game reports once the ring is up. Rev C, Rev D,
+// DOC '99 and DOC 2000 report the seats (4 or 8); DOC II (derbyoc2.zip, JP and English) reports the ring's nodes, the
+// master counted too (seats + 1): labs d2s8 (4 seats: 0500 to 0504) and d2s9 (8 seats: 0900 to 0908), doc-ops #1472.
+export const linkedCount = (seats = 4, game = null) => seats + (String(game || '').toLowerCase() === DOC2_GAME ? 1 : 0);
+export const isLinkedStatus = (comm2, seats = 4, game = null) => typeof comm2 === 'string' && comm2 !== '' && parseInt(comm2, 16) >> 8 === linkedCount(seats, game);
+// DOC II's master PHASE, found by lab RAM scan 2026-12-04 (doc-ops #1472; Smolcomp runs d2s1 to d2s5, JP derbyoc2,
+// core doc2upfix7, lab-only scanner lb-ram-scan.js): the word 0x0C450030 on board0 holds a small sequence number
+// that steps through every race cycle, the same in every run. Its raw values, against the master's screens:
+//   1 the race schedule (the lobby), from power-on f1616    2 the race intro ("1R ...")   0 a frame or two after 2
+//   3 the paddock parade, 4 the runner list (only when a member's horse is entered)
+//   5 the starting gate   6 the race   7, 8 the winner   9 the finish   11 the replay   12 the results ranking
+//   13 one frame before 1 (the next lobby)
+// Without a member's horse the master skips 3, 4, 7, 8 and 11 (2, 0, 5, 6, 9, 12, 1). Satellites never write it
+// (it stays 0 there). The room reads the shared PHASE numbers (1 lobby, 2 to 4 entry, 5 to 7 the race, 8 the results,
+// 0 between), so doc2PhaseReader translates: 1->1, 2->2, 3->3, 4->4, 5->5, 6->7, 7->7, 8->7, 9 to 13->8, a raw 0 after
+// the intro keeps the last value (it is not a lobby), any value not seen in the lab keeps the last value.
+export const DOC2_PHASE_WORD = 0x0C450030;
+export const DOC2_PHASE_MAP = Object.freeze({ 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 7, 7: 7, 8: 7, 9: 8, 10: 8, 11: 8, 12: 8, 13: 8 });
+// DOC II's STATE (the room's entry latch only needs the master's race build edge, MASTER_BUILD_STATE 2): the raw
+// PHASE word itself. Its 2 is the race intro, the first frame the race's runners are fixed (lab d2s4/d2s5: a member's
+// horse chosen for the race shows in the runner list that follows); a raw 0 after it reads 0, so the next 2 rises again.
+export function doc2StateReader() { return (raw) => ((raw >>> 0) > 0xff ? 0 : raw >>> 0); }
+// DOC II's entry slots (labs d2s7 and d2s9, 2026-12-04): the master keeps one 0x68-byte record per station, and byte +2
+// of the word at DOC2_MODE_BASE + 0x68 * (k - 1) is that station's mode as the master last heard it: 0 before the link
+// is up, 3 a linked station with no choice made (with or without a card), 1 RACE chosen (entered for the next race),
+// 2 TRAINING (also the menu's timeout). It stays 1 from the choice until the starting gate (raw PHASE 5 to 6), so at
+// the race build (raw PHASE 2) it says which stations race. d2s7 (4 seats): stations 1 and 2 RACE, 3 TRAINING.
+// d2s9 (8 seats): stations 1, 5 and 8 RACE (1), 6 TRAINING (2), 2, 3, 4 and 7 no card (3), the stride holds to 8.
+// The reader gives the latch the STATE byte it expects (rxStateOf, the top byte): ENTERED_STATE (6) for mode 1, the
+// mode itself otherwise (never 6 or more).
+export const DOC2_MODE_BASE = 0x0C45355C;
+export const DOC2_MODE_STRIDE = 0x68;
+export function doc2ModeReader() { return (raw) => { const m = ((raw >>> 0) >>> 16) & 0xff; return ((m === 1 ? 6 : m) << 24) >>> 0; }; }
+// DOC II's seat words (lab d2s8, 2026-12-04: board1 carded and entered, board2 carded and not entered (TRAINING),
+// board3 no card; satellite frames):
+// - DOC2_SEAT_RACE_WORD, byte 0: 1 from this station's own horse's race start (board1 11657) to its end (17319), and
+//   0 on every other board through the same race (board2 and board3 never left 0). That is the seat's race_on: the
+//   flag rises only for a race this seat's horse runs in.
+// - DOC2_SEAT_CARD_WORD, low byte: the card session: 0 no card (also after the game hands the card back), 1 and 2
+//   while the card is read, 3 once the member's menu choice (RACE or TRAINING) is made. doc2SeatStateReader gives the
+//   seat its STATE as the shared rules read it: 0 no card, ENTERED_STATE (6) at 3, else 1. Since race_on rises only
+//   for this seat's own race, the witness (mp-seat-auto.js countWatch: STATE 6 or more at the rise) reads entered for
+//   exactly the races its horse runs; and a STATE other than 0 says the game holds the card (mp-seat.js gameTookCard).
+export const DOC2_SEAT_RACE_WORD = 0x0C4F76EC;
+export const DOC2_SEAT_CARD_WORD = 0x0C434A70;
+export function doc2SeatRaceReader() { return (raw) => ((raw >>> 0) & 0xff ? 1 : 0); }
+export function doc2SeatStateReader() { return (raw) => { const v = (raw >>> 0) & 0xff; return v === 0 ? 0 : v === 3 ? ENTERED_STATE : 1; }; }
+export function doc2PhaseReader() {
+  let last = 0;
+  return (raw) => {
+    const w = raw >>> 0;
+    if (w > 0xff) return last;
+    if (w === 0) { if (last >= 2 && last <= 7) return last; last = 0; return 0; }
+    const c = DOC2_PHASE_MAP[w];
+    if (c === undefined) return last;
+    last = c;
+    return c;
+  };
+}
 
 // The game state words a board watches every frame (lb-board-worker.js),
 // per game, under the names the pages read: 'phase' is the master PHASE
@@ -46,6 +113,7 @@ export const J99_WATCH = Object.freeze([['state', J99_STATE_WORD], ['phase', J99
 export const RACE_PHASES = Object.freeze({
   [DOC99_GAME]: Object.freeze({ from: 5, to: 7 }),
   [DOC2K_GAME]: Object.freeze({ from: 5, to: 7 }),
+  [DOC2_GAME]: Object.freeze({ from: 5, to: 7 }),
 });
 export const racePhasesFor = (game) => { const g = String(game || '').toLowerCase(); return Object.hasOwn(RACE_PHASES, g) ? RACE_PHASES[g] : null; };
 // The watch for a game file name: DOC '99's own, else Rev C's (the other
@@ -72,8 +140,13 @@ export const REVD_WATCH = Object.freeze([['scene', 0x0C21CEBC], ['state', REVD_S
 export const J2K_PHASE_WORD = 0x0C228224;
 export const J2K_STATE_WORD = 0x0C228248;
 export const J2K_WATCH = Object.freeze([['state', J2K_STATE_WORD], ['phase', J2K_PHASE_WORD]]);
-export function gameWatchFor(game) {
+// seat: the board's station (0 the master; 1 and up a satellite: a seat's board or a filler). Only DOC II tells them
+// apart: its PHASE byte is the master's own (satellites never write it), so a satellite watches its seat words.
+export function gameWatchFor(game, seat = 0) {
   const g = String(game || '').toLowerCase();
+  // DOC II: the master's STATE and PHASE, both read from the PHASE word through their own readers (a new one per board).
+  if (g === DOC2_GAME) return seat > 0 ? [['state', DOC2_SEAT_CARD_WORD, doc2SeatStateReader()], ['race_on', DOC2_SEAT_RACE_WORD, doc2SeatRaceReader()]]
+    : [['state', DOC2_PHASE_WORD, doc2StateReader()], ['phase', DOC2_PHASE_WORD, doc2PhaseReader()]];
   return g === DOC99_GAME ? J99_WATCH : g === REVD_GAME ? REVD_WATCH : g === DOC2K_GAME ? J2K_WATCH : REVC_WATCH;
 }
 // THE GAME'S LINK WATCHDOG, per game (lb-board-worker.js msg.netWatch, a seat's board and the room's): netErr is the
@@ -98,6 +171,8 @@ export const NET_WORDS = Object.freeze({
   [REVD_GAME]: Object.freeze({ netErr: 0x0C3BAB58, wdCount: 0x0C40D570 }),
   [DOC99_GAME]: Object.freeze({ netErr: 0x0C3AC948, wdCount: null }),
   [DOC2K_GAME]: Object.freeze({ netErr: 0x0C3C4484, wdCount: null }),
+  // DOC II (doc-ops #1472): not known yet. null: no net_err word is watched (never Rev C's address).
+  [DOC2_GAME]: Object.freeze({ netErr: null, wdCount: null }),
 });
 export function netWordsFor(game) {
   const g = String(game || '').toLowerCase();
@@ -121,7 +196,7 @@ const ENTRY_WORDS = Object.freeze({
   [DOC99_GAME]: Object.freeze({ entry: null, slotSel: 0x0C210F38, rx4: 0x0C3AD1F4, rx8: 0x0C3AF10C, s4: 820, s8: 580, rec0: null }),
 });
 const strideOf = (w, seats) => (seats === 8 ? w.s8 ?? 576 : w.s4 ?? 816);
-export const hasEntryWatch = (game) => Object.hasOwn(ENTRY_WORDS, String(game || '').toLowerCase());
+export const hasEntryWatch = (game) => Object.hasOwn(ENTRY_WORDS, String(game || '').toLowerCase()) || String(game || '').toLowerCase() === DOC2_GAME;
 
 export const ENTERED_STATE = 6;
 export const MASTER_BUILD_STATE = 2;
@@ -130,6 +205,8 @@ export const MASTER_BUILD_STATE = 2;
 // path; 8: the 576-byte path, selector 0x0C21A138), Rev C's or Rev D's;
 // a game with its own strides (DOC '99: 820 and 580) uses them.
 export function entryWatchFor(seats, game = REVC_GAME) {
+  // DOC II: one mode word per station, no entry mask or slot selector.
+  if (String(game || '').toLowerCase() === DOC2_GAME) return Array.from({ length: seats }, (_, i) => [`rx${i + 1}`, DOC2_MODE_BASE + DOC2_MODE_STRIDE * i, doc2ModeReader()]);
   const w = ENTRY_WORDS[String(game || '').toLowerCase()] || ENTRY_WORDS[REVC_GAME];
   const [base, size] = [seats === 8 ? w.rx8 : w.rx4, strideOf(w, seats)];
   const out = [...(w.entry === null ? [] : [['entry', w.entry]]), ['slot_sel', w.slotSel]];

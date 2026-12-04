@@ -72,8 +72,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE int shim_lb_status(u32 *out)
 // A plain copy of host memory between frames: it reads no guest address
 // (so no access handler runs), charges nothing to the guest clock, and
 // writes neither a file nor any emulator state. The EEPROM needs no export:
-// the core writes <base>.eeprom at every EEPROM write and the host reads
-// that file.
+// the core writes <base>-main.eeprom (board0, the master of a " DERBY"
+// multiboard pair) or <base>.eeprom at every EEPROM write and the host
+// reads that file.
 extern "C" EMSCRIPTEN_KEEPALIVE u32 shim_nvmem_copy(u8 *out, u32 cap)
 {
 	if (out == nullptr || settings.platform.isConsole())

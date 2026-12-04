@@ -1,0 +1,567 @@
+From 89cfb4aa2fa9edde79b6059563d9c093cef39767 Mon Sep 17 00:00:00 2001
+From: Flyinghead <raphael.jean@gmail.com>
+Date: Tue, 2 Jun 2026 16:24:14 +0200
+Subject: [PATCH 13/16] naomi network QoL improvements. fix jvs eeprom
+ regression
+
+Support for satellite nodes (vonot, club kart)
+Start network game when known max of nodes is reached.
+Add Start Now button to network sync wait window.
+
+Ignore MultiboardSlaves option if not active when loading eeprom. Rely
+on game id instead.
+
+(cherry picked from commit 8542ff2dc4c15ce6df45c3ea85551870166c9dc5)
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFmtaYCt6fGDRLoTGR8DWR
+---
+ core/cfg/option.cpp                |  5 +-
+ core/cfg/option.h                  |  1 +
+ core/emulator.cpp                  |  7 +--
+ core/hw/maple/maple_jvs.cpp        |  8 ++-
+ core/network/naomi_network.cpp     | 95 ++++++++++++++++++++++--------
+ core/network/naomi_network.h       | 10 +++-
+ core/network/net_handshake.cpp     | 16 ++++-
+ core/network/net_handshake.h       |  4 ++
+ core/network/net_serial_maxspeed.h |  3 +-
+ core/network/null_modem.h          |  3 +-
+ core/ui/gui.cpp                    | 18 +++++-
+ core/ui/settings_network.cpp       | 36 ++++++++++-
+ shell/libretro/option.cpp          |  1 +
+ shell/libretro/storage.h           |  2 +-
+ 14 files changed, 163 insertions(+), 46 deletions(-)
+
+diff --git a/core/cfg/option.cpp b/core/cfg/option.cpp
+index 5bf0bebc0..ed6538718 100644
+--- a/core/cfg/option.cpp
++++ b/core/cfg/option.cpp
+@@ -17,7 +17,7 @@
+     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
+ */
+ #include "option.h"
+-#include "network/naomi_network.h"
++#include "network/net_handshake.h"
+ #include "debug/gdb_server.h"
+ 
+ namespace config {
+@@ -167,9 +167,10 @@ Option<float> ProfilerFrameWarningTime("Profiler.FrameWarningTime", 1.0f / 55.0f
+ 
+ Option<bool> NetworkEnable("Enable", false, "network");
+ Option<bool> ActAsServer("ActAsServer", false, "network");
++Option<bool> NaomiSatellite("NaomiSatellite", false, "network");
+ OptionString DNS("DNS", "dns.flyca.st", "network");
+ OptionString NetworkServer("server", "", "network");
+-Option<int> LocalPort("LocalPort", NaomiNetwork::SERVER_PORT, "network");
++Option<int> LocalPort("LocalPort", defaultNaomiServerPort(), "network");
+ Option<bool> EmulateBBA("EmulateBBA", false, "network");
+ Option<bool> EnableUPnP("EnableUPnP", true, "network");
+ Option<bool> GGPOEnable("GGPO", false, "network");
+diff --git a/core/cfg/option.h b/core/cfg/option.h
+index 4b51d8b15..62ea6be7e 100644
+--- a/core/cfg/option.h
++++ b/core/cfg/option.h
+@@ -523,6 +523,7 @@ extern Option<float> ProfilerFrameWarningTime;
+ 
+ extern Option<bool> NetworkEnable;
+ extern Option<bool> ActAsServer;
++extern Option<bool> NaomiSatellite;
+ extern OptionString DNS;
+ extern OptionString NetworkServer;
+ extern Option<int> LocalPort;
+diff --git a/core/emulator.cpp b/core/emulator.cpp
+index 8a42ad2d5..7d4814388 100644
+--- a/core/emulator.cpp
++++ b/core/emulator.cpp
+@@ -38,7 +38,6 @@
+ #include "network/ice.h"
+ #include "hw/mem/mem_watch.h"
+ #include "network/net_handshake.h"
+-#include "network/naomi_network.h"
+ #include "serialize.h"
+ #include "hw/pvr/pvr.h"
+ #include "profiler/fc_profiler.h"
+@@ -655,7 +654,7 @@ void Emulator::loadGame(const char *path, LoadProgress *progress)
+ 			config::EnableAchievements.override(false);
+ 		// Hardcore mode disables all cheats, under/overclocking, load state, lua and forces dynarec on
+ 		settings.raHardcoreMode = config::EnableAchievements && config::AchievementsHardcoreMode
+-			&& !NaomiNetworkSupported();
++			&& !naomiNetworkSupported();
+ #endif
+ 		cheatManager.reset(settings.content.gameId);
+ 		if (cheatManager.isWidescreen())
+@@ -673,7 +672,7 @@ void Emulator::loadGame(const char *path, LoadProgress *progress)
+ #ifndef LIBRETRO
+ 			if (config::GGPOEnable)
+ 				dc_loadstate(-1);
+-			else if (config::AutoLoadState && !NaomiNetworkSupported() && !settings.naomi.multiboard)
++			else if (config::AutoLoadState && !naomiNetworkSupported() && !settings.naomi.multiboard)
+ 				dc_loadstate(config::SavestateSlot);
+ #endif
+ 		}
+@@ -743,7 +742,7 @@ void Emulator::unloadGame()
+ 	{
+ #ifndef LIBRETRO
+ 		if (state == Loaded && config::AutoSaveState && !settings.content.path.empty()
+-				&& !settings.naomi.multiboard && !config::GGPOEnable && !NaomiNetworkSupported())
++				&& !settings.naomi.multiboard && !config::GGPOEnable && !naomiNetworkSupported())
+ 			gui_saveState(false);
+ #endif
+ 		try {
+diff --git a/core/hw/maple/maple_jvs.cpp b/core/hw/maple/maple_jvs.cpp
+index 424121957..d01240f94 100644
+--- a/core/hw/maple/maple_jvs.cpp
++++ b/core/hw/maple/maple_jvs.cpp
+@@ -151,6 +151,7 @@ struct MIEImpl : public MIE
+ 	std::vector<std::unique_ptr<jvs_io_board>> io_boards;
+ 	bool crazy_mode = false;
+ 	bool hotd2p = false;
++	bool derby = false;
+ 
+ 	u8 jvs_repeat_request[32][256];
+ 	u8 jvs_receive_buffer[32][258];
+@@ -185,6 +186,7 @@ struct MIEImpl : public MIE
+ 		serialPipe = pipe;
+ 	}
+ 	void updateStatus() override {}
++	std::string getEepromPath();
+ 
+ 	Pipe *serialPipe = nullptr;
+ };
+@@ -1437,11 +1439,11 @@ void BaseMIE::handle_86_subcommand()
+ 	reply(MDRE_UnknownCmd);
+ }
+ 
+-static std::string getEepromPath()
++std::string MIEImpl::getEepromPath()
+ {
+ 	if (settings.naomi.slave)
+ 		return "";
+-	if (config::MultiboardSlaves >= 2)
++	if (derby)
+ 		return hostfs::getArcadeFlashPath() + "-main.eeprom";
+ 	else
+ 		return hostfs::getArcadeFlashPath() + ".eeprom";
+@@ -1606,6 +1608,8 @@ MIEImpl::MIEImpl()
+ 			// Default JVS I/O board
+ 			io_boards.push_back(std::make_unique<jvs_837_13551>(1, this));
+ 		}
++
++		derby = gameId.substr(0, 6) == " DERBY" && config::MultiboardSlaves >= 2;
+ 	}
+ 
+ 	std::string eeprom_file = getEepromPath();
+diff --git a/core/network/naomi_network.cpp b/core/network/naomi_network.cpp
+index 2409dee2e..191bbfcb4 100644
+--- a/core/network/naomi_network.cpp
++++ b/core/network/naomi_network.cpp
+@@ -26,6 +26,7 @@ using namespace i18n;
+ 
+ #include <chrono>
+ #include <thread>
++#include <map>
+ 
+ NaomiNetwork naomiNetwork;
+ 
+@@ -109,7 +110,8 @@ bool NaomiNetwork::startNetwork()
+ 
+ 			poll();
+ 
+-			if (slaves.size() == 4 || (_startNow && !slaves.empty()))	// FIXME need 8 for DOC
++			if ((maxSlots != 0 && slaves.size() == (unsigned)maxSlots - 1)
++					|| (_startNow && !slaves.empty()))
+ 				break;
+ 			std::this_thread::sleep_for(milliseconds(20));
+ 		}
+@@ -127,7 +129,7 @@ bool NaomiNetwork::startNetwork()
+ 			nextPeer = slaves[0].addr;
+ 
+ 			os_notify(T("Starting game"), 2000);
+-			SetNaomiNetworkConfig(0, slotCount);
++			setNaomiNetworkConfig(0, slotCount);
+ 
+ 			return true;
+ 		}
+@@ -184,7 +186,7 @@ bool NaomiNetwork::startNetwork()
+ 		}
+ 		if (!networkStopping && _startNow)
+ 		{
+-			SetNaomiNetworkConfig(slotId, slotCount);
++			setNaomiNetworkConfig(slotId, slotCount, config::NaomiSatellite && satelliteSupported);
+ 			return true;
+ 		}
+ 	}
+@@ -292,7 +294,7 @@ bool NaomiNetwork::receive(const sockaddr_in *addr, const Packet *packet, u32 si
+ // Sets the game network config using MIE eeprom or bbsram:
+ // Node -1 disables network
+ // Node 0 is master, nodes 1+ are slave
+-void SetNaomiNetworkConfig(int node, int nodeCount)
++void setNaomiNetworkConfig(int node, int nodeCount, bool satellite)
+ {
+ 	const std::string& gameId = settings.content.gameId;
+ 	if (gameId == "ALIEN FRONT")
+@@ -338,8 +340,21 @@ void SetNaomiNetworkConfig(int node, int nodeCount)
+ 	}
+ 	else if (gameId == "VIRTUAL-ON ORATORIO TANGRAM")
+ 	{
+-		write_naomi_eeprom(0x45, node == -1 ? 3
+-				: node == 0 ? 0 : 1);
++		u8 v;
++		switch (node)
++		{
++		case -1:
++			v = 3; break;
++		case 0:
++			v = 0; break;
++		default:
++			if (satellite)
++				v = 2;
++			else
++				v = 1;
++			break;
++		}
++		write_naomi_eeprom(0x45, v);
+ 	}
+ 	else if (gameId == "WAVE RUNNER GP")
+ 	{
+@@ -354,8 +369,22 @@ void SetNaomiNetworkConfig(int node, int nodeCount)
+ 	}
+ 	else if (gameId == "CLUB KART IN JAPAN" && settings.content.fileName.substr(0, 6) != "clubkp")
+ 	{
+-		write_naomi_eeprom(0x34, node == -1 ? 0 : node == 0 ? 1 : 2); // also 03 = satellite
+-		if (node != -1)
++		u8 v;
++		switch (node)
++		{
++		case -1:
++			v = 0; break;
++		case 0:
++			v = 1; break;
++		default:
++			if (satellite)
++				v = 3;
++			else
++				v = 2;
++			break;
++		}
++		write_naomi_eeprom(0x34, v);
++		if (node != -1 && !satellite)
+ 		{
+ 			// car #
+ 			u8 b = read_naomi_eeprom(0x3d) & 0xc7;
+@@ -426,26 +455,44 @@ void SetNaomiNetworkConfig(int node, int nodeCount)
+ 	}
+ }
+ 
+-bool NaomiNetworkSupported()
++// Returns a pair (max nodes, satellite supported)
++std::pair<int, bool> naomiNetworkMaxNodes()
+ {
+-	static const char * const games[] = {
+-		"ALIEN FRONT", "MOBILE SUIT GUNDAM JAPAN", "MOBILE SUIT GUNDAM DELUXE JAPAN", " BIOHAZARD  GUN SURVIVOR2",
+-		"HEAVY METAL JAPAN", "OUTTRIGGER     JAPAN", "SLASHOUT JAPAN VERSION", "SPAWN JAPAN",
+-		"SPIKERS BATTLE JAPAN VERSION", "VIRTUAL-ON ORATORIO TANGRAM", "WAVE RUNNER GP", "WORLD KICKS",
+-		"F355 CHALLENGE JAPAN", "SEGA TETRIS", " DERBY OWNERS CLUB WE ---------", " DERBY OWNERS CLUB ------------",
+-		" DERBY OWNERS CLUB II-----------",
++	// gameId -> (max nodes, satellite supported)
++	static std::map<std::string, std::pair<int, bool>> games {
++		{ "ALIEN FRONT", { 4, false } },
++		{ "MOBILE SUIT GUNDAM JAPAN", { 4, false } },
++		{ "MOBILE SUIT GUNDAM DELUXE JAPAN", { 4, false } },
++		{ " BIOHAZARD  GUN SURVIVOR2", { 2, false } },
++		{ "HEAVY METAL JAPAN", { 2, false } },
++		{ "OUTTRIGGER     JAPAN", { 4, false } },
++		{ "SLASHOUT JAPAN VERSION", { 4, false } },
++		{ "SPAWN JAPAN", { 4, false } },
++		{ "SPIKERS BATTLE JAPAN VERSION", { 4, false } },
++		{ "VIRTUAL-ON ORATORIO TANGRAM", { 3, true } },
++		{ "WAVE RUNNER GP", { 4, false } },
++		{ "WORLD KICKS", { 2, false } },
++		{ "F355 CHALLENGE JAPAN", { 8, false } },
++		{ "SEGA TETRIS", { 2, false } },
++		{ " DERBY OWNERS CLUB WE ---------", { 9, false } },
++		{ " DERBY OWNERS CLUB ------------", { 9, false } },
++		{ " DERBY OWNERS CLUB II-----------", { 9, false } },
+ 		// Naomi 2
+-		"CLUB KART IN JAPAN", "INITIAL D", "INITIAL D Ver.2", "INITIAL D Ver.3", "THE KING OF ROUTE66",
+-		"SEGA DRIVING SIMULATOR"
++		{ "CLUB KART IN JAPAN", { 8, true } },
++		{ "INITIAL D", { 2, false } },
++		{ "INITIAL D Ver.2", { 2, false } },
++		{ "INITIAL D Ver.3", { 2, false } },
++		{ "THE KING OF ROUTE66", { 2, false } },
++		{ "SEGA DRIVING SIMULATOR", { 3, false } },
+ 	};
+ 	if (!config::NetworkEnable || settings.naomi.slave)
+-		return false;
++		return {};
+ 	if (settings.content.fileName.substr(0, 6) == "clubkp" || settings.content.fileName == "f355")
+ 		// Club Kart Prize and F355 (vanilla) don't support networking
+-		return false;
+-	for (auto game : games)
+-		if (settings.content.gameId == game)
+-			return true;
+-
+-	return false;
++		return {};
++	auto it = games.find(settings.content.gameId);
++	if (it == games.end())
++		return {};
++	else
++		return it->second;
+ }
+diff --git a/core/network/naomi_network.h b/core/network/naomi_network.h
+index 8f3ef2b23..d3bc70d15 100644
+--- a/core/network/naomi_network.h
++++ b/core/network/naomi_network.h
+@@ -92,6 +92,10 @@ public:
+ 		if (config::ActAsServer)
+ 			_startNow = true;
+ 	}
++	void setMaxSlots(int maxSlots, bool satelliteSupported) {
++		this->maxSlots = maxSlots;
++		this->satelliteSupported = satelliteSupported;
++	}
+ 
+ private:
+ 	enum PacketType : u16 {
+@@ -205,6 +209,8 @@ private:
+ 	std::vector<u8> receivedData;
+ 	u16 packetNumber = 0;
+ 	bool _startNow = false;
++	int maxSlots = 0;
++	bool satelliteSupported = false;
+ 
+ 	// Server stuff
+ 	struct Slave
+@@ -222,5 +228,5 @@ public:
+ };
+ extern NaomiNetwork naomiNetwork;
+ 
+-void SetNaomiNetworkConfig(int node, int nodeCount);
+-bool NaomiNetworkSupported();
++void setNaomiNetworkConfig(int node, int nodeCount, bool satellite = false);
++std::pair<int, bool> naomiNetworkMaxNodes();
+diff --git a/core/network/net_handshake.cpp b/core/network/net_handshake.cpp
+index 11f20efdd..8d8b93d0b 100644
+--- a/core/network/net_handshake.cpp
++++ b/core/network/net_handshake.cpp
+@@ -45,6 +45,10 @@ public:
+ class NaomiNetworkHandshake : public NetworkHandshake
+ {
+ public:
++	NaomiNetworkHandshake() {
++		auto max = naomiNetworkMaxNodes();
++		naomiNetwork.setMaxSlots(max.first, max.second);
++	}
+ 	std::future<bool> start() override {
+ 		return naomiNetwork.startNetworkAsync();
+ 	}
+@@ -91,7 +95,7 @@ public:
+ void NetworkHandshake::init()
+ {
+ 	if (settings.platform.isArcade())
+-		SetNaomiNetworkConfig(-1, 0);
++		setNaomiNetworkConfig(-1, 0);
+ 
+ 	if (settings.platform.isNaomi() && linkbus::ringBackendInstalled()) {
+ 		instance = new LinkBusHandshake();
+@@ -99,7 +103,7 @@ void NetworkHandshake::init()
+ 	else if (config::GGPOEnable) {
+ 		instance = new GGPONetworkHandshake();
+ 	}
+-	else if (NaomiNetworkSupported()) {
++	else if (naomiNetworkSupported()) {
+ 		instance = new NaomiNetworkHandshake();
+ 	}
+ 	else if (config::BattleCableEnable && !settings.platform.isNaomi())
+@@ -122,3 +126,11 @@ void NetworkHandshake::term()
+ 		instance = nullptr;
+ 	}
+ }
++
++bool naomiNetworkSupported() {
++	return naomiNetworkMaxNodes().first > 1;
++}
++
++u16 defaultNaomiServerPort() {
++	return NaomiNetwork::SERVER_PORT;
++}
+diff --git a/core/network/net_handshake.h b/core/network/net_handshake.h
+index cbc8dc01e..db8d87188 100644
+--- a/core/network/net_handshake.h
++++ b/core/network/net_handshake.h
+@@ -17,6 +17,7 @@
+     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ #pragma once
++#include "types.h"
+ #include <future>
+ 
+ class NetworkHandshake
+@@ -34,3 +35,6 @@ public:
+ 
+ 	static NetworkHandshake *instance;
+ };
++
++bool naomiNetworkSupported();
++u16 defaultNaomiServerPort();
+diff --git a/core/network/net_serial_maxspeed.h b/core/network/net_serial_maxspeed.h
+index 7bdaa22fc..319794059 100644
+--- a/core/network/net_serial_maxspeed.h
++++ b/core/network/net_serial_maxspeed.h
+@@ -22,7 +22,6 @@
+ #include "cfg/option.h"
+ #include "miniupnp.h"
+ #include "hw/sh4/sh4_sched.h"
+-#include "naomi_network.h"
+ #include "net_handshake.h"
+ #include "hw/naomi/naomi_flashrom.h"
+ #include <deque>
+@@ -209,7 +208,7 @@ private:
+ 
+ 	    peerAddress.sin_family = AF_INET;
+ 	    peerAddress.sin_addr.s_addr = INADDR_BROADCAST;
+-	    peerAddress.sin_port = htons(NaomiNetwork::SERVER_PORT);
++	    peerAddress.sin_port = htons(defaultNaomiServerPort());
+ 		// ignore server name if acting as server
+ 		if (!config::NetworkServer.get().empty() && !config::ActAsServer)
+ 		{
+diff --git a/core/network/null_modem.h b/core/network/null_modem.h
+index 019e8da1b..e3a942899 100644
+--- a/core/network/null_modem.h
++++ b/core/network/null_modem.h
+@@ -22,7 +22,6 @@
+ #include "cfg/option.h"
+ #include "miniupnp.h"
+ #include "hw/sh4/sh4_sched.h"
+-#include "naomi_network.h"
+ #include "net_handshake.h"
+ #include "ice.h"
+ #include "oslib/i18n.h"
+@@ -215,7 +214,7 @@ private:
+ 
+ 	    peerAddress.sin_family = AF_INET;
+ 	    peerAddress.sin_addr.s_addr = INADDR_BROADCAST;
+-	    peerAddress.sin_port = htons(NaomiNetwork::SERVER_PORT);
++	    peerAddress.sin_port = htons(defaultNaomiServerPort());
+ 		if (!config::NetworkServer.get().empty()
+ 				// ignore server name if acting as server (maxspeed)
+ 				&& (!config::ActAsServer || settings.platform.isConsole()))
+diff --git a/core/ui/gui.cpp b/core/ui/gui.cpp
+index 501b179e3..7f0c1cc5c 100644
+--- a/core/ui/gui.cpp
++++ b/core/ui/gui.cpp
+@@ -1114,7 +1114,7 @@ static void gui_network_start()
+ {
+ 	drawBoxartBackground();
+ 	centerNextWindow();
+-	ImGui::SetNextWindowSize(ScaledVec2(330, 0));
++	ImGui::SetNextWindowSize(ScaledVec2(360, 0));
+ 	ImGui::SetNextWindowBgAlpha(0.8f);
+ 	ImguiStyleVar _1(ImGuiStyleVar_WindowPadding, ScaledVec2(20, 20));
+ 
+@@ -1145,8 +1145,20 @@ static void gui_network_start()
+ 		ImGui::Text("%s", get_notification().c_str());
+ 
+ 		float currentwidth = ImGui::GetContentRegionAvail().x;
+-		ImGui::SetCursorPosX((currentwidth - uiScaled(100.f)) / 2.f + ImGui::GetStyle().WindowPadding.x);
+-		if (ImGui::Button(T("Cancel"), ScaledVec2(100.f, 0)) && NetworkHandshake::instance != nullptr)
++		float buttonWidth = ImGui::CalcTextSize(T("Cancel")).x + ImGui::GetStyle().FramePadding.x * 2;
++		if (NetworkHandshake::instance != nullptr && NetworkHandshake::instance->canStartNow() && gui_state != GuiState::Closed)
++		{
++			float startWidth = ImGui::CalcTextSize(T("Start Now")).x + ImGui::GetStyle().FramePadding.x * 2;
++			buttonWidth = std::max(buttonWidth, startWidth);
++			ImGui::SetCursorPosX((currentwidth - buttonWidth * 2 - ImGui::GetStyle().ItemSpacing.x) / 2.f + ImGui::GetStyle().WindowPadding.x);
++			if (ImGui::Button(T("Start Now"), ScaledVec2(buttonWidth, 0)) && NetworkHandshake::instance != nullptr)
++				NetworkHandshake::instance->startNow();
++			ImGui::SameLine();
++		}
++		else {
++			ImGui::SetCursorPosX((currentwidth - buttonWidth) / 2.f + ImGui::GetStyle().WindowPadding.x);
++		}
++		if (ImGui::Button(T("Cancel"), ScaledVec2(buttonWidth, 0)) && NetworkHandshake::instance != nullptr)
+ 		{
+ 			NetworkHandshake::instance->stop();
+ 			try {
+diff --git a/core/ui/settings_network.cpp b/core/ui/settings_network.cpp
+index ad00cbc6a..4094a7af3 100644
+--- a/core/ui/settings_network.cpp
++++ b/core/ui/settings_network.cpp
+@@ -109,8 +109,25 @@ void gui_settings_network()
+ 		}
+ 		else if (config::NetworkEnable)
+ 		{
+-			OptionCheckbox(T("Act as Server"), config::ActAsServer,
+-					T("Create a local server for Naomi network games"));
++			// Naomi networking
++			ImGui::Text("%s", T("Network Role"));
++			int role = 0;
++			if (!config::ActAsServer)
++				role = config::NaomiSatellite ? 2 : 1;
++			ImGui::Columns(3, "networkRole", false);
++			ImGui::RadioButton(T("Master"), &role, 0);
++			ImGui::SameLine(0, style.ItemInnerSpacing.x);
++			ShowHelpMarker(T("Create a local server for Naomi network games"));
++			ImGui::NextColumn();
++			ImGui::RadioButton(T("Slave"), &role, 1);
++			ImGui::SameLine(0, style.ItemInnerSpacing.x);
++			ShowHelpMarker(T("Connect to the master server"));
++			ImGui::NextColumn();
++			ImGui::RadioButton(T("Satellite"), &role, 2);
++			ImGui::SameLine(0, style.ItemInnerSpacing.x);
++			ShowHelpMarker(T("Live monitor for games that support it (Virtual-On Oratorio Tangram and Club Kart)"));
++			ImGui::Columns(1, nullptr, false);
++
+ 			if (!config::ActAsServer)
+ 			{
+ 				InputText(T("Server"), &config::NetworkServer.get(), ImGuiInputTextFlags_CharsNoBlank | ImGuiInputTextFlags_CallbackCharFilter, dnsCharFilter);
+@@ -123,6 +140,21 @@ void gui_settings_network()
+ 			ImGui::SameLine();
+ 			ShowHelpMarker(T("The local UDP port to use"));
+ 			config::LocalPort.set(atoi(localPort));
++
++			switch (role) {
++			case 0:
++				config::ActAsServer = true;
++				config::NaomiSatellite = false;
++				break;
++			case 1:
++				config::ActAsServer = false;
++				config::NaomiSatellite = false;
++				break;
++			case 2:
++				config::ActAsServer = false;
++				config::NaomiSatellite = true;
++				break;
++			}
+ 		}
+ 		else if (config::BattleCableEnable)
+ 		{
+diff --git a/shell/libretro/option.cpp b/shell/libretro/option.cpp
+index 4c6c5b7b0..6d317df65 100644
+--- a/shell/libretro/option.cpp
++++ b/shell/libretro/option.cpp
+@@ -115,6 +115,7 @@ Option<bool> RamMod32MB(CORE_OPTION_NAME "_dc_32mb_mod", false);
+ 
+ Option<bool> NetworkEnable("", false);
+ Option<bool> ActAsServer("", false);
++Option<bool> NaomiSatellite("", false);
+ OptionString DNS("", "dns.flyca.st");
+ OptionString NetworkServer("", "");
+ Option<int> LocalPort("", 0);
+diff --git a/shell/libretro/storage.h b/shell/libretro/storage.h
+index 566f06cfc..077b95ab6 100644
+--- a/shell/libretro/storage.h
++++ b/shell/libretro/storage.h
+@@ -17,7 +17,7 @@
+ #pragma once
+ 
+ #include <streams/file_stream.h>
+-#include "../../core/oslib/storage.h"
++#include "oslib/storage.h"
+ 
+ namespace hostfs {
+ 
+-- 
+2.56.0.windows.3
+

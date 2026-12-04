@@ -511,7 +511,7 @@ async function runBoard() {
   const netWords = netWordsFor(msg.game);
   // The poll count is read only where the game's is known (DOC '99: not; never another game's word).
   const wdKnown = !!msg.netWatch && Number.isInteger(netWords.wdCount);
-  const baseWatch = [...gameWatchFor(msg.game), ...(msg.netWatch ? [['net_err', netWords.netErr]] : []), ...entryWatch, ...ownerWatch];
+  const baseWatch = [...gameWatchFor(msg.game, Number.isInteger(msg.seat) ? msg.seat : 0), ...(msg.netWatch && Number.isInteger(netWords.netErr) ? [['net_err', netWords.netErr]] : []), ...entryWatch, ...ownerWatch];
   const labWords = lab && lab.words ? checkLabWords(lab.words, [...baseWatch.map((w) => w[0]), 'wd_max']) : [];
   const watch = [...baseWatch, ...labWords];
   const labFrom = baseWatch.length;
@@ -627,7 +627,9 @@ async function runBoard() {
     const n = f + 1;
     for (let k = 0; k < watch.length; k++) {
       const raw = Module._shim_dbg_ram_word(watch[k][1] & 0x1ffffff) >>> 0;
-      const v = k >= labFrom ? field(raw, watch[k][2], watch[k][3]) : raw;
+      // A game word may carry its own reader (mp-entry-watch.js: DOC II's PHASE byte, translated to the shared PHASE
+      // numbers), called on every frame's read.
+      const v = k >= labFrom ? field(raw, watch[k][2], watch[k][3]) : typeof watch[k][2] === 'function' ? watch[k][2](raw) : raw;
       if (v !== prev[k]) {
         // A word trigger matches a change, never the first reading.
         const first = prev[k] === null;

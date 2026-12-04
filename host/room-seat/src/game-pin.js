@@ -20,6 +20,16 @@
 // these keys): the lobby's seat sync allows the digests here only in this
 // shape (docs/game-file-check.md has the exception). game-check.js
 // parseGamePin refuses any other key; test/game-check.test.mjs checks it.
+//
+// DOC II's set (derbyoc2.zip, files "D2"; doc-ops #1472): names, sizes and
+// CRC32 from the core's table (naomi_roms.cpp at 9f61211c3); SHA-256 computed
+// on 2026-11-30 from the lab's own copy of the stock set (John's OK, 17:02),
+// every member's CRC32 equal to the table's. No seat runs D2 yet: the shipped
+// core refuses its link tag 6.
+// DOC II English (files "D2E", the same file name derbyoc2.zip; doc-ops #1472): the English set the cabinets and
+// DOC Host 3.3.0 run (its pack's ROMs/derbyoc2/derbyoc2.zip). Its program member epr-22306b.ic22 carries the
+// English text patch, so its CRC32 and SHA-256 are not the core table's; the eleven mask ROMs are D2's own files.
+// Computed on 2026-12-04 from DOC Host 3.3.0's pack object on John's Drive (read in memory, digests only).
 export const GAME_PIN_JSON = `
 {
  "format": "doc-game-pin/1",
@@ -79,6 +89,34 @@ export const GAME_PIN_JSON = `
    {"name": "mpr-22332.ic5", "size": 16777216, "crc32": "C5E365A8", "sha256": "409e3819b59a2650960cc30f899bdb23c855269e587ba420a13834117e7c4111"},
    {"name": "mpr-22337.ic6", "size": 16777216, "crc32": "87CA3A2F", "sha256": "bfc53345218d105b1d5b5ff7c9dd32cf2a40da5d549130a520399d828275fd6b"},
    {"name": "mpr-22338.ic7", "size": 16777216, "crc32": "4BDA7303", "sha256": "7fdf2c9207d51740f8b1860e2eb834fc55328caf8c13fee09588d0d83b559c80"}
+  ]},
+  {"files": "D2", "zip": "derbyoc2.zip", "members": [
+   {"name": "epr-22306b.ic22", "size": 4194304, "crc32": "FCAC20EB", "sha256": "5c8b364a377a3652d5545b0ba73cabd2e52403fc93fce15b58876d6622910b6e"},
+   {"name": "mpr-22295.ic1", "size": 16777216, "crc32": "1085001B", "sha256": "0d9cfa28f923c6a346af2282e478cdad1b665a5618ac2e98211b835af2f362cd"},
+   {"name": "mpr-22296.ic2", "size": 16777216, "crc32": "F18CB28B", "sha256": "d93a04809e03eea1b8643018093f3ad0711b365c51e3e95cdc5b53f3293cde6c"},
+   {"name": "mpr-22297.ic3", "size": 16777216, "crc32": "A78A527B", "sha256": "769f2c3bff91707e2d35b8e5b1eeebe1e419f70243ddb73663fb922853d39448"},
+   {"name": "mpr-22298.ic4", "size": 16777216, "crc32": "CD76C7EA", "sha256": "bc4cf07367dcdd31cbfb35a34820956960544e290087d8a43c1b85dd079c0616"},
+   {"name": "mpr-22299.ic5", "size": 16777216, "crc32": "FFB96DA5", "sha256": "91f2ba374d1deb8f29450b579fe35ab4344f4cc7f5148f72a556e461aa15fea8"},
+   {"name": "mpr-22300.ic6", "size": 16777216, "crc32": "6FB05214", "sha256": "56f143851d878e02ec737d51ac947b599c41d18687118cd42be34b71ad2d0152"},
+   {"name": "mpr-22301.ic7", "size": 16777216, "crc32": "52EB076D", "sha256": "bd7cc8f66d6cd1086050ed82aea6bbd7906b8921ab2a8360e653b5b84d6a129f"},
+   {"name": "mpr-22302.ic8", "size": 16777216, "crc32": "86767B0B", "sha256": "770d779727670c5ef163be4fac683ad2ee5e15ef9fb6e2bf9b4830da89dd7fe8"},
+   {"name": "mpr-22303.ic9", "size": 16777216, "crc32": "73A80BD5", "sha256": "13886d1770280cb09734ff38c8006b672c64f80bb3a3c1a5f8eae06aa2085d63"},
+   {"name": "mpr-22304.ic10", "size": 16777216, "crc32": "46C1FB1F", "sha256": "4681d7c82126e9b9aec2d7c4f13a1189ce777c91a27eae17703aeeb7a4dd6287"},
+   {"name": "mpr-22305.ic11", "size": 16777216, "crc32": "027D0E7B", "sha256": "162728945d9b2fb7ce0d9d70cac065282c1adf8c18a5daaa777ddc5b0059bf4b"}
+  ]},
+  {"files": "D2E", "zip": "derbyoc2.zip", "members": [
+   {"name": "epr-22306b.ic22", "size": 4194304, "crc32": "B581BC3E", "sha256": "f917e92a3156c69ca72b023177e2c892ee6c1661789d749575a1d949c061bd39"},
+   {"name": "mpr-22295.ic1", "size": 16777216, "crc32": "1085001B", "sha256": "0d9cfa28f923c6a346af2282e478cdad1b665a5618ac2e98211b835af2f362cd"},
+   {"name": "mpr-22296.ic2", "size": 16777216, "crc32": "F18CB28B", "sha256": "d93a04809e03eea1b8643018093f3ad0711b365c51e3e95cdc5b53f3293cde6c"},
+   {"name": "mpr-22297.ic3", "size": 16777216, "crc32": "A78A527B", "sha256": "769f2c3bff91707e2d35b8e5b1eeebe1e419f70243ddb73663fb922853d39448"},
+   {"name": "mpr-22298.ic4", "size": 16777216, "crc32": "CD76C7EA", "sha256": "bc4cf07367dcdd31cbfb35a34820956960544e290087d8a43c1b85dd079c0616"},
+   {"name": "mpr-22299.ic5", "size": 16777216, "crc32": "FFB96DA5", "sha256": "91f2ba374d1deb8f29450b579fe35ab4344f4cc7f5148f72a556e461aa15fea8"},
+   {"name": "mpr-22300.ic6", "size": 16777216, "crc32": "6FB05214", "sha256": "56f143851d878e02ec737d51ac947b599c41d18687118cd42be34b71ad2d0152"},
+   {"name": "mpr-22301.ic7", "size": 16777216, "crc32": "52EB076D", "sha256": "bd7cc8f66d6cd1086050ed82aea6bbd7906b8921ab2a8360e653b5b84d6a129f"},
+   {"name": "mpr-22302.ic8", "size": 16777216, "crc32": "86767B0B", "sha256": "770d779727670c5ef163be4fac683ad2ee5e15ef9fb6e2bf9b4830da89dd7fe8"},
+   {"name": "mpr-22303.ic9", "size": 16777216, "crc32": "73A80BD5", "sha256": "13886d1770280cb09734ff38c8006b672c64f80bb3a3c1a5f8eae06aa2085d63"},
+   {"name": "mpr-22304.ic10", "size": 16777216, "crc32": "46C1FB1F", "sha256": "4681d7c82126e9b9aec2d7c4f13a1189ce777c91a27eae17703aeeb7a4dd6287"},
+   {"name": "mpr-22305.ic11", "size": 16777216, "crc32": "027D0E7B", "sha256": "162728945d9b2fb7ce0d9d70cac065282c1adf8c18a5daaa777ddc5b0059bf4b"}
   ]}
  ],
  "bios": {"zip": "naomi.zip", "region": 1, "any_of": [

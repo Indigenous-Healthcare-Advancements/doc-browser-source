@@ -38,7 +38,7 @@ export const HOLD_MS = 260;
 // The horse buttons' words follow the CABINET's release: Rev C prints Hold and Whip, the Japanese decks (DOC '99 and
 // DOC 2000, room-closing.js JP_ROOM_RELEASES) print these.
 export const PAD_COPY = Object.freeze({ en: Object.freeze({ hold: 'HOLD', whip: 'WHIP' }), ja: Object.freeze({ hold: '抑え', whip: 'ムチ' }) });
-export function padLangFor(release) { return release === 'doc99' || release === 'doc2k' ? 'ja' : 'en'; }
+export function padLangFor(release) { return release === 'doc99' || release === 'doc2k' || release === 'doc2' ? 'ja' : 'en'; }
 
 /** The player's stored choice: true, false, or null (auto). Never throws. */
 export function readShowPad(storage) {

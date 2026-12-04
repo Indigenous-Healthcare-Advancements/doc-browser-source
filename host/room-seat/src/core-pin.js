@@ -29,7 +29,19 @@ export const CORE_JS_FILE = 'flycast_libretro.js';
 export const CORE_WASM_FILE = 'flycast_libretro.wasm';
 
 /**
- * The shipped core: Flycast commit 9f61211c3, that is b3e207a43 (the five-board series of doc-browser-source tag
+ * The shipped core: Flycast commit 2026f7f79 (doc-ops #1472, DOC II; doc-browser-source records the source), that is
+ * 9f61211c3 (below) plus flycast/patches-linkbus2 0012 to 0016: upstream Flycast f6dead8c39 "naomi: derbyoc2 support.
+ * fix eeprom mismatch with multiboard slaves." (0012) and 8542ff2dc4 "naomi network QoL improvements. fix jvs eeprom
+ * regression" (0013), cherry-picked; the one-line rename that follows them in our net_handshake.cpp (0014); DOC II's
+ * link tag 6, edition D2 (0015); and 9f61211c3's default EEPROM table kept (0016), so every board but a graphics
+ * partner boots the same bytes as on 9f61211c3. Linked with the same host shims and recipe as 9f61211c3
+ * (scripts/BUILD.md). What it changes: DOC II's main unit and its graphics partner run (the partner no longer sees the
+ * network board, M3 off; it reads and writes no EEPROM file), every Derby set but DOC '99 gets the BR card reader
+ * (DOC II's card initialises), and board0 of a " DERBY" multiboard pair reads and writes <game>-main.eeprom
+ * (room-nvmem.js coreEepromPath). Lab gates on Smolcomp, 2026-12-03 (doc-ops #1472, core doc2upfix7): A, B, J99, RD
+ * and J2K at 4 and 8 seats against 9f61211c3, board0 and every satellite hash-identical through f3600 (the partner
+ * differs from f60, as intended); DOC II at 4 and 8 seats runs its races.
+ * Before it: Flycast commit 9f61211c3, that is b3e207a43 (the five-board series of doc-browser-source tag
  * web-2026.11.05-1) plus flycast/patches-linkbus2/0011, which keeps the SH4 context block across setPlatform
  * (scripts/BUILD.md, change note 2026-11-28), linked with the host shims of the 2026-11-22 core (with the export
  * shim_nvmem_copy, which copies the battery memory out for the room server, room-nvmem.js). Earlier links:
@@ -44,11 +56,14 @@ export const CORE_WASM_FILE = 'flycast_libretro.wasm';
  * and labs l4-4 and l4-8 ran DOC 2000 rooms of 4 and 8 seats on this core (field-map.js PROVED_ON tag 4).
  */
 export const SHIPPED_CORE = Object.freeze({
-  core: '9f61211c3',
-  js: '2d86310335f8d720725945cf60b3574722892e7728a4362ef2406b4070bd21cb',
-  wasm: '2cee5239ac556e69c451ced2ed55de28e3dfd2941a8d654431dbca751fc752f4',
-  editions: Object.freeze(['A', 'B', 'B73', 'J99', 'J2K', 'RD']),
+  core: '2026f7f79',
+  js: '61c6a28f8392dd455c81ae9e1f6e5c2e03474cdd70e829a767c32aceae435f30',
+  wasm: 'ce8e9057a3a50de16cd33fd7b0fd42053205e8b0cc663c99600492701f8b11f6',
+  editions: Object.freeze(['A', 'B', 'B73', 'J99', 'J2K', 'RD', 'D2', 'D2E']),
 });
+// The core before 2026f7f79 is 9f61211c3, js 2d863103... wasm 2cee5239... (doc-browser-source web-2026.12.03-3 records
+// both in full; its rollback is that tag's core). Only the shipped core's two digests are written out here: doc-arcade's
+// scripts/sync-room-seat.mjs refuses a served core-pin.js that carries any other file digest.
 
 export async function sha256Hex(subtle, bytes) {
   const d = new Uint8Array(await subtle.digest('SHA-256', bytes));
@@ -60,11 +75,12 @@ export async function sha256Hex(subtle, bytes) {
 /**
  * The edition a room seat of this release runs: 'A' (revc), 'J99' (doc99), 'B' (revcb, the three-fix Rev C
  * Rebalanced), 'B73' (revcb2, the final D-073 Rebalanced, doc-ops #1456), 'RD' (revd, Rev D, doc-ops #1469) or 'J2K'
- * (doc2k, DOC 2000, doc-ops #1471), or null. B and B73 are built in page memory from the stock Rev C files, each from
- * its own recipe (edition-b.js specFor); RD and J2K run their own stock files.
+ * (doc2k, DOC 2000, doc-ops #1471), 'D2' (doc2, DOC II Japanese) or 'D2E' (doc2en, DOC II English; doc-ops #1472), or
+ * null. B and B73 are built in page memory from the stock Rev C files, each from its own recipe (edition-b.js specFor);
+ * RD, J2K, D2 and D2E run their own files (D2 and D2E both derbyoc2.zip, told apart by their game pin sets).
  */
 export function releaseEdition(release) {
-  return release === 'revc' ? 'A' : release === 'doc99' ? 'J99' : release === 'revcb' ? 'B' : release === 'revcb2' ? 'B73' : release === 'revd' ? 'RD' : release === 'doc2k' ? 'J2K' : null;
+  return release === 'revc' ? 'A' : release === 'doc99' ? 'J99' : release === 'revcb' ? 'B' : release === 'revcb2' ? 'B73' : release === 'revd' ? 'RD' : release === 'doc2k' ? 'J2K' : release === 'doc2' ? 'D2' : release === 'doc2en' ? 'D2E' : null;
 }
 
 /**
@@ -87,14 +103,15 @@ export function linkTagEdition(tag, release = null) {
  * the release's own.
  */
 export function seatEdition(release, settings) {
-  const want = release === 'revc' || release === 'revcb' || release === 'revcb2' ? 'drbyocwc' : release === 'doc99' ? 'derbyoc' : release === 'revd' ? 'derbyocw' : release === 'doc2k' ? 'derbyo2k' : null;
+  const want = release === 'revc' || release === 'revcb' || release === 'revcb2' ? 'drbyocwc' : release === 'doc99' ? 'derbyoc' : release === 'revd' ? 'derbyocw' : release === 'doc2k' ? 'derbyo2k' : release === 'doc2' || release === 'doc2en' ? 'derbyoc2' : null;
   if (!want) return { refused: 'release' };
   if (!settings || typeof settings !== 'object') return { refused: 'settings' };
   const def = linkTagEdition(settings.edition, release);
   if (!def) return { refused: 'edition' };
   if (def.release !== want) return { refused: 'edition' };
   if (settings.game !== `${want}.zip`) return { refused: 'game' };
-  // The release names its edition: revc, doc99, revd and doc2k run stock files; revcb (B) and revcb2 (B73) are Rev C
+  // The release names its edition: revc, doc99, revd, doc2k, doc2 and doc2en run their own files (doc2 and doc2en share
+  // tag 6 and derbyoc2.zip; linkTagEdition reads the tag with the release; their rooms are apart by release, and config.mjs refuses one game path for both); revcb (B) and revcb2 (B73) are Rev C
   // Rebalanced, built in page memory from the stock Rev C files, each from its own recipe (edition-b.js; the seat
   // checks the rebuilt image against the room's session tag, which is what keeps a B room and a B73 room apart).
   if (def.id !== releaseEdition(release)) return { refused: 'build' };
