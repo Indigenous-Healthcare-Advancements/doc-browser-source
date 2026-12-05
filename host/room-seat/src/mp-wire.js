@@ -111,6 +111,8 @@ function cleanReport(r) {
     entered: r.entered === true,
     station: reportInt(r.station, 16),
     state: reportInt(r.state, 0xff),
+    // DOC II: the lane of this seat's own horse (mp-seat-auto.js countWatch 'lane'); null for every other game.
+    lane: reportInt(r.lane, 11),
     netErr: reportInt(r.netErr, 0xffff),
     netErrOn: reportInt(r.netErrOn, 0xffff),
     cardWrites: reportInt(r.cardWrites, 0xffff),

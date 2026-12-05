@@ -70,6 +70,14 @@ export function doc2ModeReader() { return (raw) => { const m = ((raw >>> 0) >>> 
 //   exactly the races its horse runs; and a STATE other than 0 says the game holds the card (mp-seat.js gameTookCard).
 export const DOC2_SEAT_RACE_WORD = 0x0C4F76EC;
 export const DOC2_SEAT_CARD_WORD = 0x0C434A70;
+// - DOC2_SEAT_LANE_WORD, low 16 bits: the lane (0 to 11, the master's rank-record lane: the results board's horse
+//   number less one) this station's own horse runs in, written in the paddock and kept until the next race's paddock
+//   (labs d2s25 and d2s30, Smolcomp 2026-12-04: board1 lane 4 both races, board2 lane 3 then 0; the board's 11th and
+//   12th horses, numbers 4 and 5, were the two lab cards' horse). The master holds no station-to-lane table that the
+//   labs could find, so the room learns it from each seat's report (mp-wire.js 'lane'; mp-race-telemetry.js
+//   placeDoc2Stations).
+export const DOC2_SEAT_LANE_WORD = 0x0C492990;
+export function doc2SeatLaneReader() { return (raw) => (raw >>> 0) & 0xffff; }
 export function doc2SeatRaceReader() { return (raw) => ((raw >>> 0) & 0xff ? 1 : 0); }
 export function doc2SeatStateReader() { return (raw) => { const v = (raw >>> 0) & 0xff; return v === 0 ? 0 : v === 3 ? ENTERED_STATE : 1; }; }
 export function doc2PhaseReader() {
@@ -145,7 +153,7 @@ export const J2K_WATCH = Object.freeze([['state', J2K_STATE_WORD], ['phase', J2K
 export function gameWatchFor(game, seat = 0) {
   const g = String(game || '').toLowerCase();
   // DOC II: the master's STATE and PHASE, both read from the PHASE word through their own readers (a new one per board).
-  if (g === DOC2_GAME) return seat > 0 ? [['state', DOC2_SEAT_CARD_WORD, doc2SeatStateReader()], ['race_on', DOC2_SEAT_RACE_WORD, doc2SeatRaceReader()]]
+  if (g === DOC2_GAME) return seat > 0 ? [['state', DOC2_SEAT_CARD_WORD, doc2SeatStateReader()], ['race_on', DOC2_SEAT_RACE_WORD, doc2SeatRaceReader()], ['lane', DOC2_SEAT_LANE_WORD, doc2SeatLaneReader()]]
     : [['state', DOC2_PHASE_WORD, doc2StateReader()], ['phase', DOC2_PHASE_WORD, doc2PhaseReader()]];
   return g === DOC99_GAME ? J99_WATCH : g === REVD_GAME ? REVD_WATCH : g === DOC2K_GAME ? J2K_WATCH : REVC_WATCH;
 }
