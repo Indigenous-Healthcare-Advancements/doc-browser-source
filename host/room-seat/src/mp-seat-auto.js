@@ -79,6 +79,8 @@ export function countWatch(c, w) {
   // the low byte of the word.
   else if (w[1] === 'station') c.station = Number.isInteger(w[2]) ? w[2] & 0xff : null;
   else if (w[1] === 'race_on') setRaceOn(c, w[2] !== 0 ? 1 : 0);
+  // DOC II: the lane this seat's own horse runs in (mp-entry-watch.js DOC2_SEAT_LANE_WORD), 0 to 11.
+  else if (w[1] === 'lane') c.lane = Number.isInteger(w[2]) && w[2] >= 0 && w[2] < 12 ? w[2] : null;
   // DOC '99: PHASE 5 to 7 is the race. The watch lists STATE before PHASE, so a STATE change in the same frame is
   // already counted when the flag rises.
   else if (w[1] === 'phase' && c.racePhases) setRaceOn(c, Number.isInteger(w[2]) && w[2] >= c.racePhases.from && w[2] <= c.racePhases.to ? 1 : 0);
@@ -94,7 +96,7 @@ export function seatReportOf(state, pageErrors) {
   const c = b.counts || b.watch.reduce(countWatch, newWatchCounts());
   return {
     phase: state.phase, f: smp ? smp.f : 0, comm2: smp && smp.status ? smp.status.comm2 : null, scene: c.scene, races: c.races,
-    entries: c.entries, entered: c.entered === true, station: c.station, state: c.state,
+    entries: c.entries, entered: c.entered === true, station: c.station, state: c.state, ...(c.lane != null ? { lane: c.lane } : {}),
     netErr: c.netErr, netErrOn: c.netErrOn, cardWrites: state.cardWrites, boardErrors: b.errors.length, pageErrors: pageErrors.count,
     lastError: pageErrors.last || (b.errors.length ? String(b.errors[b.errors.length - 1]) : null),
     closing: state.leaseClosing || null,
