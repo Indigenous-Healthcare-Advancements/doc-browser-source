@@ -40,6 +40,10 @@ export const T = Object.freeze({
   streamReader: 20, // room -> seat: JSON { ev: 'card-in' | 'card-out' | 'card-idle', f, gen, writes? }: the board's reader events (card-idle: a card the game never took up no longer counts as in the game)
   streamLook: 21, // seat -> room, empty: the old card's last look before a change (the station's final(), mp-seat.js card-final)
   streamLooked: 22, // room -> seat: JSON { ok, changed?, writes? }: sent after any write the last look found
+  // THE IDLE SEAT'S WARNING (John R Reeves III, MHA, 2026-12-06: the cabinet's "Still there?"): room -> seat, JSON
+  // { kind: 'idle', races }: races sat out in a row (the next one sat out frees the seat); races 0: the seat entered a
+  // race, the warning is over. Only to a seat that named the idle reason in its hello. A page without it ignores it.
+  notice: 23,
 });
 
 // The build a lab ticket is bound to (MULTIPLAYER_SERVER.md 4.1 item 3): a

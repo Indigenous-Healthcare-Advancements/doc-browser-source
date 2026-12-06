@@ -165,6 +165,7 @@ function onMessage(data, ch) {
   else if (h.type === T.cardAck) post({ type: 'card-ack', verdict: JSON.parse(fromUtf8(body)) });
   else if (h.type === T.taken) { let info = null; try { info = JSON.parse(fromUtf8(body)); } catch { info = null; } post({ type: 'taken', info: info && typeof info === 'object' ? info : null }); }
   else if (h.type === T.eject) post({ type: 'eject', reason: fromUtf8(body).slice(0, 40).replace(/[^\x20-\x7e]/g, '?') });
+  else if (h.type === T.notice) post({ type: 'notice', text: fromUtf8(body).slice(0, 200) });
 }
 
 // A handler that throws is a fault, not the worker's death: it is reported
