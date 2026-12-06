@@ -47,7 +47,7 @@ import { parseNetem, createNetem } from './mp-netem.js';
 import { encodeSeatReport, reportText } from './mp-wire.js';
 import { createSeatLeave, createRaceWatch, isJpGame, EJECT_TEXT } from './mp-seat-eject.js';
 import { closingFromReply, ejectAfterRace, closingNoticeText, closeBudget, LEAVE_SETTLE_MS, POST_MS, DEADLINE_MARGIN_MS } from './room-closing.js';
-import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, roomEndOfSeat, SEAT_END_REASONS } from './room-closing.js';
+import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, roomEndOfSeat, SEAT_END_REASONS, SEAT_IDLE_WARN_TEXT, seatNoticeOf } from './room-closing.js';
 import { createPublicPolicy } from './mp-public.js';
 import { roomSeatIntake, seatMetas, isReload, handoffIceServers, mainViewIceServers, isRoomSlot, seatWaitCard, horseLabel, serverNow, wayBackWords, homeMainWhepUrl, partyPanel, partyHandoffKey, hiddenSeatTitle } from './room-seat-handoff.js';
 import { createSeatLease, readCheckout } from './seat-lease.js';
@@ -617,6 +617,8 @@ link.onmessage = (e) => {
     return;
   }
   if (m.type === 'card-ack') { state.cardAcks.push(m.verdict); return; }
+  // The room's idle warning (mp-wire.js T.notice): races sat out in a row, or 0 when it is over.
+  if (m.type === 'notice') { const n = seatNoticeOf(m.text); if (n) idleWarning(n.races); return; }
   // The room ends this one seat (room-closing.js: its board does not run at full speed, the operator ended it, or the
   // field board failed in its race, which is void).
   if (m.type === 'eject' && roomEndOfSeat(m.reason)) { roomEndsSeat(roomEndOfSeat(m.reason)); return; }
@@ -2516,6 +2518,16 @@ function freeBoard() {
   Atomics.notify(i32, MB.hubRound >> 2);
 }
 // A same-origin link back, after the message (one link, moved if shown again).
+// THE IDLE SEAT'S WARNING (2026-12-06): under the lobby's cabinet seat page it is that page's "Still there?" card;
+// on this page, the notice line until the seat plays a race again.
+let idleWarnShown = false;
+function idleWarning(races) {
+  seatLog.add('idle-notice', String(races));
+  if (facadeOn) { facadeTell('notice', { noticeKind: 'idle', races }); return; }
+  if (!noticeEl || state.roomEnd) return;
+  if (races > 0) { noticeEl.textContent = SEAT_IDLE_WARN_TEXT(races); noticeEl.hidden = false; idleWarnShown = true; }
+  else if (idleWarnShown) { noticeEl.textContent = ''; noticeEl.hidden = true; idleWarnShown = false; }
+}
 function showWayBack(path) {
   if (typeof document.createElement !== 'function' || typeof msg.append !== 'function') return;
   if (!wayBack) { wayBack = document.createElement('a'); wayBack.textContent = BACK.link; }

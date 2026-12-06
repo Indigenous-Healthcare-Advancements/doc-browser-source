@@ -281,6 +281,16 @@ export const SEAT_IDLE_REASON = 'idle';
 // SEAT_END_NOTE_TEXT.idle_seat).
 export const SEAT_IDLE_TEXT = 'Your seat sat out four races in a row, so it was freed for other players. Your horse is unchanged. You will go back to the lobby in a moment and can join again.';
 export const SEAT_IDLE_NOTE = 'idle_seat';
+// The warning before it (mp-wire.js T.notice kind 'idle'; 2026-12-06, wording delegated to Claude by John R Reeves III,
+// MHA): the cabinet's "Still there?", in the room's own rule (races sat out, not time).
+export const SEAT_IDLE_WARN_TEXT = (races) => `Still there? Your seat has sat out ${Number.isInteger(races) && races > 0 ? races : 'several'} races in a row. Play the next race, or your seat is freed for other players when it ends.`;
+/** A notice from the room (T.notice body), or null: { kind: 'idle', races } with races a whole number 0 to 99. */
+export function seatNoticeOf(text) {
+  let o = null;
+  try { o = JSON.parse(String(text)); } catch { return null; }
+  if (!o || typeof o !== 'object' || o.kind !== 'idle' || !Number.isInteger(o.races) || o.races < 0 || o.races > 99) return null;
+  return { kind: 'idle', races: o.races };
+}
 // THE SEAT WHOSE GAME LOST THE NETWORK (2026-11-29; John R Reeves III, MHA, "Build both"): a seated seat whose own
 // game has shown a network error (its seat report's net_err) for 30 s or more without a break, and whose station the
 // master latched out of the race, is freed at that race's results (manager.mjs netlostStep, config networkSeatEnd;

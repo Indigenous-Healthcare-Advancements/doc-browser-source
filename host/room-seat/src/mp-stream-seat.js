@@ -33,7 +33,7 @@ import { createRoomSeatPad, padLangFor } from './room-seat-pad.js';
 import { createSeatAudio, mainButtonView, soundPromptView, loadSound, saveSound, SEAT_SOUND_KEY } from './room-seat-audio.js';
 import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-seat-layout.js';
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
-import { roomEndOfSeat, SEAT_END_REASONS, ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markSeatEndNote, markRoomRestartNote, POST_MS } from './room-closing.js';
+import { roomEndOfSeat, SEAT_END_REASONS, ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markSeatEndNote, markRoomRestartNote, POST_MS, SEAT_IDLE_WARN_TEXT, seatNoticeOf } from './room-closing.js';
 import { REQUEST_TIMEOUT_MS as SAVE_REQUEST_MS } from './room-save-queue.js';
 import { giveBackRefusedSeat, createSeatCalls } from './room-seat-net.js';
 import { leaseView } from './room-lease-session.js';
@@ -289,6 +289,15 @@ function onPort(e) {
     let o = null;
     try { o = JSON.parse(fromUtf8(body)); } catch { o = null; }
     if (o) onSwapped(o);
+  } else if (h.type === T.notice) {
+    // The room's idle warning (2026-12-06): under the cabinet seat page its "Still there?" card; here, the status line.
+    const n = seatNoticeOf(fromUtf8(body));
+    if (n && !state.roomEnd) {
+      seatLog.add('idle-notice', String(n.races));
+      if (facadeOn) facadeTell('notice', { noticeKind: 'idle', races: n.races });
+      else if (n.races > 0) say(SEAT_IDLE_WARN_TEXT(n.races));
+      else if (msg && msg.textContent.startsWith('Still there?')) say('');
+    }
   } else if (h.type === T.eject) {
     // A reason this page has words for (room-closing.js roomEndOfSeat) is said in those words; any other as it came.
     const reason = fromUtf8(body).slice(0, 200);
