@@ -236,3 +236,62 @@ export function createHorseChooser({ doc = globalThis.document, root, onPick = (
     isBusy: () => busy,
   };
 }
+
+/**
+ * THE CHOOSER UNDER THE CABINET SEAT PAGE (2026-12-06; John R Reeves III, MHA: "the entire list of available horses
+ * pops up, including card facts ... People don't always know their horse by its name"). The same interface as
+ * createHorseChooser (open, close, busy, fail, isOpen, isBusy), so every path that opens the panel (the horse button,
+ * the game's own eject, the other horse) is unchanged; but nothing is drawn here: each state is sent to the cabinet
+ * page (tell), which draws its own Stable list with each horse's card facts, and its answer comes back as choose(key):
+ * a row's key, 'keep' or 'leave-seat'. The holds (onOpen, onClose) and the callbacks are the panel's own.
+ */
+export function createFacadeChooser({ tell = () => {}, onPick = () => {}, onKeep = () => {}, onLeave = () => {}, onLeaveSeat = null, onOpen = () => {}, onClose = () => {} } = {}) {
+  let open = false;
+  let busy = false;
+  let view = null;
+  let status = '';
+  const send = () => {
+    if (!open || !view) { tell(null); return; }
+    tell({
+      title: view.title,
+      lead: view.extraLead ? [view.extraLead, view.lead].filter(Boolean).join(' ') : view.lead,
+      rows: view.rows.map((r) => ({ key: r.key, kind: r.kind, label: r.label, notes: [...r.notes], current: !!r.current, disabled: !!r.disabled, horseId: r.pick && typeof r.pick.horseId === 'string' ? r.pick.horseId : null })),
+      keep: { label: view.keep.label, action: view.keep.action },
+      leave: typeof onLeaveSeat === 'function' && view.keep.action === 'keep' ? CHOOSER_LEAVE : null,
+      foot: view.foot || null,
+      busy,
+      status: status || null,
+      focusKeep: !!view.focusKeep,
+    });
+  };
+  return {
+    open(v, lead = null, { focusKeep = false } = {}) {
+      view = { ...v, extraLead: lead, focusKeep };
+      busy = false; status = '';
+      if (!open) { open = true; try { onOpen(); } catch { /* the page's */ } }
+      send();
+    },
+    close() {
+      if (!open) return;
+      open = false; busy = false; status = ''; view = null;
+      try { onClose(); } catch { /* the page's */ }
+      send();
+    },
+    busy(text) { if (!open) return; busy = true; status = text || ''; send(); },
+    fail(words) { if (!open) return; busy = false; status = words || ''; send(); },
+    isOpen: () => open,
+    isBusy: () => busy,
+    /** The cabinet page's answer: 'ok', or why it was not taken (closed, busy, unknown, disabled). */
+    choose(key) {
+      if (!open || !view) return 'closed';
+      if (busy) return 'busy';
+      if (key === 'keep') { if (view.keep.action === 'leave') onLeave(); else onKeep(); return 'ok'; }
+      if (key === 'leave-seat') { if (typeof onLeaveSeat !== 'function' || view.keep.action !== 'keep') return 'unknown'; onLeaveSeat(); return 'ok'; }
+      const r = view.rows.find((x) => x.key === key);
+      if (!r) return 'unknown';
+      if (r.disabled) return 'disabled';
+      onPick(r.pick);
+      return 'ok';
+    },
+  };
+}
