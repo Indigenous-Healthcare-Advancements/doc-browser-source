@@ -354,6 +354,10 @@
   #adjpanel button { min-width: 44px; min-height: 44px; font: inherit; }
   #adjpanel .adjtab.on, #adjpanel .adjdone { background: #d8a630; color: #1a1408; border-color: #d8a630; }
   #note-text { box-sizing: border-box; width: 100%; font: inherit; min-height: 4.5em; }
+  /* THE CABINET FACADE (mp-stream-seat.js facadeOn): under the lobby's cabinet seat page, only the dialogs show. */
+  html.facade, html.facade body { background: transparent !important; }
+  html.facade #seat-menu, html.facade #stage, html.facade #notice, html.facade #wait, html.facade #sound-ask,
+  html.facade #adjpanel, html.facade #files-ask, html.facade #stat, html.facade #leave-confirm { display: none !important; }
 </style>
 </head>
 <body>
