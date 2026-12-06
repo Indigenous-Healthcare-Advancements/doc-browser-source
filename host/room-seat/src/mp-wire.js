@@ -27,6 +27,19 @@ export const T = Object.freeze({
   report: 11, // seat -> room: the seat's own status and error counts (JSON, utf-8; encodeSeatReport), reliable channel
   eject: 12, // room -> seat: L2 (DOC '99) the lease is closing: take the card out, save it and leave (utf-8 reason)
   taken: 13, // room -> seat: the warm join is over, the station is now this seat's (JSON; mp-room.js warm=1)
+  // THE STREAMED SEAT (mp-room-stream.js, mp-stream-seat.js; 2026-11-26): the station's board runs in the room, the
+  // seat page shows its picture and sends its buttons. The seat page stays the card's only writer.
+  streamCard: 14, // seat -> room: the checked-out card (bytes; empty for a new horse), once, after the welcome
+  streamWrite: 15, // room -> seat: a card write of the stream board: u32 write number, u32 generation, then the card bytes
+  streamAck: 16, // seat -> room: a write the seat has saved (or settled): u32 write number
+  press: 17, // seat -> room, frm channel only: the held buttons and a press counter per button (mp-stream-input.js)
+  // CHANGE HORSE ON A STREAMED SEAT (PLAN 9.6; John R Reeves III, MHA, 2026-12-05): the reader step of the browser seat's
+  // change (room-seat-swap.js), done by the station's board in the room. The hold, the lobby and the rebind are as they are.
+  streamSwap: 18, // seat -> room: JSON { card: base64 | null (a new horse), gen }: the card for the station's reader
+  streamSwapped: 19, // room -> seat: JSON { gen, ok, why? }: the board's answer (lb-board-worker.js cardSwap)
+  streamReader: 20, // room -> seat: JSON { ev: 'card-in' | 'card-out' | 'card-idle', f, gen, writes? }: the board's reader events (card-idle: a card the game never took up no longer counts as in the game)
+  streamLook: 21, // seat -> room, empty: the old card's last look before a change (the station's final(), mp-seat.js card-final)
+  streamLooked: 22, // room -> seat: JSON { ok, changed?, writes? }: sent after any write the last look found
 });
 
 // The build a lab ticket is bound to (MULTIPLAYER_SERVER.md 4.1 item 3): a
@@ -75,7 +88,8 @@ export const fromUtf8 = (b) => new TextDecoder().decode(b);
 // (mp-seat.js); without it the room heard nothing before the board booted, so "choosing files" and "stuck before
 // boot" looked the same in the room's log.
 export const SEAT_REPORT_MAX_BYTES = 1024;
-const REPORT_PHASES = new Set(['connecting', 'retrying', 'welcomed', 'files', 'booting', 'linking', 'seated', 'ejecting', 'leaving', 'left', 'dropped', 'refused']);
+// Phase 'streaming' (2026-11-26): a streamed seat's station board is seated in the room (mp-room-stream.js).
+const REPORT_PHASES = new Set(['connecting', 'retrying', 'welcomed', 'files', 'booting', 'linking', 'seated', 'streaming', 'ejecting', 'leaving', 'left', 'dropped', 'refused']);
 const reportInt = (v, max = 0x7fffffff) => (Number.isInteger(v) && v >= 0 && v <= max ? v : null);
 // Printable ASCII only, at most n characters.
 export const reportText = (v, n = 120) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e]/g, '?').slice(0, n) : null);

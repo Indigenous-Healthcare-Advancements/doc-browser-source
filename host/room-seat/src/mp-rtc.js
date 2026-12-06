@@ -114,7 +114,13 @@ async function selectedPair(pc) {
 // signalling message. Returns { offer(ticket), onSignal(msg), close(), stats }.
 // netem (lab only, mp-netem.js): when given, every verified message in and
 // every message out waits on it first.
-export function createPeerLink({ role, allow, signal, port, slot, log = () => {}, netem = null }) {
+// media (THE STREAMED SEAT, 2026-11-26; mp-room-stream.js, mp-stream-seat.js; absent: nothing changes):
+//   seat role: { recv: ['video', 'audio'], onRecv(transceiver, kind), onTrack(track, transceiver) } adds receive-only
+//     transceivers before the offer, so the room can send the station's picture and sound on this same link (no
+//     renegotiation); onRecv may order the codecs (the room, the answerer, sends with the offer's first codec);
+//   room role: { onRemote(pc), onAnswered(pc) } is called after the seat's offer is set (to choose the codec, set the
+//     transceivers to send-only and attach the tracks) and after the answer is set (to cap the bitrate).
+export function createPeerLink({ role, allow, signal, port, slot, log = () => {}, netem = null, media = null }) {
   // LAN policy: no ICE servers ever. Public policy (mp-public.js, M3 W2):
   // the seat's short-lived STUN and TURN from its ticket, the room's STUN.
   const pc = new RTCPeerConnection({ iceServers: Array.isArray(allow.iceServers) ? allow.iceServers : [], iceCandidatePoolSize: 0 });
@@ -221,6 +227,14 @@ export function createPeerLink({ role, allow, signal, port, slot, log = () => {}
   if (role === 'seat') {
     wire(pc.createDataChannel('ctl', { ordered: true }));
     wire(pc.createDataChannel('frm', { ordered: false, maxRetransmits: 0 }));
+    if (media && Array.isArray(media.recv)) {
+      for (const kind of media.recv) {
+        if (kind !== 'video' && kind !== 'audio') continue;
+        const t = pc.addTransceiver(kind, { direction: 'recvonly' });
+        if (media.onRecv) { try { media.onRecv(t, kind); } catch { /* the page's own */ } }
+      }
+      pc.ontrack = (ev) => { try { if (media.onTrack) media.onTrack(ev.track, ev.transceiver); } catch { /* the page's own */ } };
+    }
   } else {
     pc.ondatachannel = (ev) => wire(ev.channel);
   }
@@ -266,9 +280,11 @@ export function createPeerLink({ role, allow, signal, port, slot, log = () => {}
       if (closed) return;
       if (m.t === 'offer' && role === 'room') {
         await pc.setRemoteDescription({ type: 'offer', sdp: remoteSdp(m.sdp) });
+        if (media && media.onRemote) await media.onRemote(pc);
         const a = await pc.createAnswer();
         await pc.setLocalDescription(a);
         signal({ t: 'answer', slot, sdp: localSdp(a.sdp) });
+        if (media && media.onAnswered) { try { await media.onAnswered(pc); } catch (err) { log(`[rtc] slot ${slot} room media setup: ${err && err.message ? err.message : err}`); } }
       } else if (m.t === 'answer' && role === 'seat') {
         await pc.setRemoteDescription({ type: 'answer', sdp: remoteSdp(m.sdp) });
       } else if (m.t === 'ice' && m.cand && m.cand.candidate) {
@@ -279,6 +295,8 @@ export function createPeerLink({ role, allow, signal, port, slot, log = () => {}
       }
     },
     close,
+    // The peer's own stats (the streamed seat's video counters); null once closed.
+    getStats() { return closed ? Promise.resolve(null) : pc.getStats(); },
     // End a link that never opened without telling the worker (the seat
     // retries with a fresh link on the same port).
     discard() { if (closed) return; closed = true; discarded = true; verified = false; early.length = 0; clearInterval(recheck); try { pc.close(); } catch { /* closed */ } },
