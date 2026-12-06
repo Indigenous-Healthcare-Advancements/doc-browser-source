@@ -55,7 +55,28 @@ function facadeTell(kind, extra = {}) {
   if (!facadeOn) return;
   try { window.parent.postMessage({ src: FACADE_SRC, kind, ...extra }, location.origin); } catch { /* parent gone */ }
 }
-if (facadeOn) document.documentElement.classList.add('facade');
+if (facadeOn) {
+  document.documentElement.classList.add('facade');
+  const css = document.createElement('style');
+  css.textContent = [
+    // The dialogs in the lobby's own look (doc-ops #1481, John R Reeves III, MHA: the seat must look like a cabinet's):
+    // its colours (globals.css --surface #161d23, --surface2 #1c242c, --ink #eef1f2, --accent #ec6a2f, --accent-ink
+    // #12181c), the rounded card and full-width buttons of the cabinet seat's own Leave pop-up. Under the cabinet page only.
+    'html.facade .seat-dlg { background: rgba(0,0,0,.72) !important; font-family: system-ui, sans-serif; }',
+    'html.facade .seat-dlg > div { background: #161d23 !important; color: #eef1f2 !important; border: 1px solid rgba(234,232,226,.18) !important;',
+    '  border-radius: 14px !important; padding: 20px 20px 16px !important; box-shadow: 0 12px 44px rgba(0,0,0,.55); }',
+    'html.facade .seat-dlg h2 { font-size: 20px !important; color: #eef1f2; text-align: center; }',
+    'html.facade .seat-dlg button { border-radius: 10px !important; padding: 10px 12px; font-weight: 600; color: #eef1f2 !important;',
+    '  background: rgba(234,232,226,.1) !important; border: 1px solid rgba(234,232,226,.28) !important; }',
+    'html.facade .seat-dlg button.go, html.facade #horse-keep, html.facade #report-send { color: #12181c !important; background: #ec6a2f !important; border-color: #ec6a2f !important; }',
+    'html.facade .seat-dlg button:disabled { color: #9fb0b8 !important; background: #1c242c !important; border-color: #2a333c !important; }',
+    'html.facade #horse-ask .hc-row { background: #1c242c !important; border-color: #2a333c !important; color: #eef1f2 !important; }',
+    'html.facade #horse-ask .hc-row.cur { border-color: #d8a630 !important; }',
+    'html.facade #horse-ask .hc-note, html.facade #horse-foot { color: #9fb0b8 !important; }',
+    'html.facade .seat-dlg input { background: #0e1418; color: #eef1f2; border: 1px solid #2a333c; border-radius: 8px; padding: 8px 10px; }',
+  ].join(' ');
+  document.head.appendChild(css);
+}
 const frag = new URLSearchParams(location.hash.slice(1));
 // THE LOBBY'S PAGE (Phase B, stream-seat-lobby.js): served by the lobby's /room-stream with its metas, the seat comes
 // from the lobby's hand-off (as a browser seat's, room-seat-handoff.js) and its card goes through the real lease and
