@@ -1,0 +1,878 @@
+{
+  "schema": 1,
+  "release": "web-2026.12.06-1",
+  "name": "Derby Owners Club browser game: cores, game page and room seat page",
+  "source": {
+    "repository": "https://github.com/Indigenous-Healthcare-Advancements/doc-browser-source",
+    "tag": "web-2026.12.06-1",
+    "tag_object": "11be02d3795a9963a52a2d281038296701890346",
+    "commit": "f25bfc6058c3318757613f5e60f678797fdc6ce7",
+    "tree": "37f7338353529c8d6285c3fdc5af383f5d0de659",
+    "tagged": "2026-12-06T05:39:19-08:00",
+    "browse": "https://github.com/Indigenous-Healthcare-Advancements/doc-browser-source/tree/web-2026.12.06-1",
+    "download": "https://github.com/Indigenous-Healthcare-Advancements/doc-browser-source/archive/refs/tags/web-2026.12.06-1.zip",
+    "files": 194,
+    "file_list": "web-2026.12.06-1.sha256",
+    "file_list_sha256": "072fdce4939a2a0d51376210c1d64709b5bbbccecb5caa63d2b023969252de62",
+    "archive": {
+      "made_with": "git -c core.autocrlf=false -c core.eol=lf archive --format=tar f25bfc6058c3318757613f5e60f678797fdc6ce7",
+      "git_version": "git version 2.56.0.windows.3",
+      "bytes": 3676160,
+      "sha256": "f9643e7bdea2a8f036f816c9a9933b0db1a461bae106189239f18cf81e54b156",
+      "note": "The zip GitHub offers is made by GitHub and is not hashed here; check its files against the file list."
+    }
+  },
+  "licences": {
+    "own_code": "GPL-2.0-or-later (LICENSE, COPYRIGHT)",
+    "cores": "GPL-2.0-only: each combined core carries picoTCP (GPL-2.0-only OR GPL-3.0-only); see COPYRIGHT and SOURCE.md section 8",
+    "third_party": "THIRD_PARTY_NOTICES.md",
+    "each_file": "Each source file keeps its own licence."
+  },
+  "build_steps": "SOURCE.md at this tag: section 3 (toolchain), 4 (rebuild), 5 (getting the same bytes), 9 to 11 (the room seat core)",
+  "dependencies": "Upstream Flycast 8412d3d8a and the submodule pins of SOURCE.md section 2; the version string inside each served core is listed below",
+  "game_data": "None. The tag passes the policy check (no ROM, BIOS, card, save or binary file types, nothing over 2 MB); the player supplies the game files.",
+  "served": {
+    "room-seat": {
+      "route": "/room-seat",
+      "built": null,
+      "files": [
+        {
+          "path": "SOURCE.txt",
+          "what": "deploy note",
+          "bytes": 946,
+          "sha256": "f847f302451c97a6d98f09a43807cf976ce1f9ed4fb56e50b816319395098fce"
+        },
+        {
+          "path": "mp-seat.html",
+          "what": "page",
+          "bytes": 38031,
+          "sha256": "aead481d11dc3cf3c0a87196552adae14d0f6d78e18bde5e8f0dc08931b54e43",
+          "source": "host/room-seat/mp-seat.html",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/audio-ring.js",
+          "what": "module",
+          "bytes": 5601,
+          "sha256": "adb8cd4bde11930b092d2c2478e1d0eb2d94a4a7b67195635a09825f661169e9",
+          "source": "host/room-seat/src/audio-ring.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/audio-worklet.js",
+          "what": "module",
+          "bytes": 23764,
+          "sha256": "b12833fcb4c4d1f27734ec7b3a4d432c9649d25e36d634b4ab775cd1d9917b87",
+          "source": "host/room-seat/src/audio-worklet.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/card-store.js",
+          "what": "module",
+          "bytes": 11466,
+          "sha256": "b578deca633efa24abf6d1f53c225f41f6f410bb941448575cc1032e344b6bc5",
+          "source": "host/room-seat/src/card-store.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/care-recorder.js",
+          "what": "module",
+          "bytes": 23708,
+          "sha256": "e27d0f2a466882a50029a0fc67ebc3b6e590c195c927a68f9058ea38112658b2",
+          "source": "host/room-seat/src/care-recorder.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/core/flycast_libretro.js",
+          "what": "core",
+          "bytes": 234902,
+          "sha256": "61c6a28f8392dd455c81ae9e1f6e5c2e03474cdd70e829a767c32aceae435f30"
+        },
+        {
+          "path": "src/core/flycast_libretro.wasm",
+          "what": "core",
+          "bytes": 4421436,
+          "sha256": "ce8e9057a3a50de16cd33fd7b0fd42053205e8b0cc663c99600492701f8b11f6",
+          "flycast_version": "v2.6-334-g2026f7f79"
+        },
+        {
+          "path": "src/core-bridge.js",
+          "what": "module",
+          "bytes": 5603,
+          "sha256": "18dd2c530e750b4fd8ec513a0c4b8e371f76aba65d26fbeadef65a93ec0dc7e3",
+          "source": "host/room-seat/src/core-bridge.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/core-pin.js",
+          "what": "module",
+          "bytes": 11001,
+          "sha256": "1bd5dc2d2480d43337595bb1ed9fbc380b5a769bc9bcaa5eabf57b2c5f21a67b",
+          "source": "host/room-seat/src/core-pin.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/edition-b-spec.js",
+          "what": "module",
+          "bytes": 2582,
+          "sha256": "22390c85bd811264362b9ec932fff481d6690e85b41f47308eb590727cef01fd",
+          "source": "host/room-seat/src/edition-b-spec.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/edition-b.js",
+          "what": "module",
+          "bytes": 27634,
+          "sha256": "740a22910ee7702b01014081a1576bdda9f47025bb136e80f4a308e6c00d91a6",
+          "source": "host/room-seat/src/edition-b.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/edition-b73-spec.js",
+          "what": "module",
+          "bytes": 48800,
+          "sha256": "959e328c525a3c99ac7890f93fedb9cbac276b2bc0b4b21c1f33dfa07372beb7",
+          "source": "host/room-seat/src/edition-b73-spec.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/edition-b73.js",
+          "what": "module",
+          "bytes": 1504,
+          "sha256": "a6cafef7a5a50f2944e98f0e10545a15a6d2bb511ed28bba72532957e5ce36aa",
+          "source": "host/room-seat/src/edition-b73.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/editions.js",
+          "what": "module",
+          "bytes": 7487,
+          "sha256": "f24189cae62cfecdb62e703e1a602c5a164d6726ab1985f7cf6b779b41f0874b",
+          "source": "host/room-seat/src/editions.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/feel-trace.js",
+          "what": "module",
+          "bytes": 1774,
+          "sha256": "e4b445b1eaf38c8e14da76478c15922918621be9b65174b9381ce5a171cdf1b5",
+          "source": "host/room-seat/src/feel-trace.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/field-map.js",
+          "what": "module",
+          "bytes": 8306,
+          "sha256": "3fe448b64c0df9e39c7dff907a950cef94c5a41019936199527a352d5f54c09c",
+          "source": "host/room-seat/src/field-map.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/game-check.js",
+          "what": "module",
+          "bytes": 14815,
+          "sha256": "cf6e5d6d01dc3b96e4f433722d24ab6c86fa2244aa6f6b0902799b4325468a37",
+          "source": "host/room-seat/src/game-check.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/game-pin.js",
+          "what": "module",
+          "bytes": 13653,
+          "sha256": "166c6084ded7da5473dfcd09d39856a89edc854eafa43e7d7ac3b5eb9648d986",
+          "source": "host/room-seat/src/game-pin.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/input-map.js",
+          "what": "module",
+          "bytes": 9691,
+          "sha256": "6322e7caa2b7f264665829638d36cfd3503b9aa4a31282882ba93eb3139847bb",
+          "source": "host/room-seat/src/input-map.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lab-game-set.js",
+          "what": "module",
+          "bytes": 4585,
+          "sha256": "e6594c837888b573facdaea4b23e689f166ee808510020aad0de6f6b50a35b35",
+          "source": "host/room-seat/src/lab-game-set.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lb-board-worker.js",
+          "what": "module",
+          "bytes": 45277,
+          "sha256": "b7dc6b539d87eb81026bb99b44380e004fd03cc647c595f183fe2e3772daa072",
+          "source": "host/room-seat/src/lb-board-worker.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lb-field-board.js",
+          "what": "module",
+          "bytes": 15475,
+          "sha256": "d536eb1541874cd62d192bd755ecb5144ca132caa9ac18c2eeaf2dc5811a3199",
+          "source": "host/room-seat/src/lb-field-board.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lb-frame-time.js",
+          "what": "module",
+          "bytes": 6999,
+          "sha256": "2e7e28ae56423ad3d6f849279cf34097057dba64082e6ac65b2a01049e4bc59e",
+          "source": "host/room-seat/src/lb-frame-time.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lb-lockstep.js",
+          "what": "module",
+          "bytes": 12414,
+          "sha256": "58ccfe3361de50f71f8115cae6d388a31d20b76e2ef09eeeeea4bcfe646e5238",
+          "source": "host/room-seat/src/lb-lockstep.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lb-net-layout.js",
+          "what": "module",
+          "bytes": 5082,
+          "sha256": "0cab7b662d9a2b0c61f6af688b15be21a701e098f2e1b0fedc9505fb0becfdd3",
+          "source": "host/room-seat/src/lb-net-layout.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lb-ram-diff.js",
+          "what": "module",
+          "bytes": 9985,
+          "sha256": "36d4b86a8532500488dbe9a17c7751e90d0c6fa538556290834be65e3235217a",
+          "source": "host/room-seat/src/lb-ram-diff.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-entry-watch.js",
+          "what": "module",
+          "bytes": 25461,
+          "sha256": "dd93e3bb297aad51f47d8840151d3d1c357c599d2d1bd989909d7e537fdc26ed",
+          "source": "host/room-seat/src/mp-entry-watch.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-game-cache.js",
+          "what": "module",
+          "bytes": 7068,
+          "sha256": "a095ad9f9ff83a82ac8d06c1e9402748dbad6eb142ba2f2eceaa3afafe9f84f2",
+          "source": "host/room-seat/src/mp-game-cache.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-hang-dump.js",
+          "what": "module",
+          "bytes": 8788,
+          "sha256": "faaec1df0e6229425b2e8a5c16450bafbd4c048d4b79fdcccaadcc9376e35307",
+          "source": "host/room-seat/src/mp-hang-dump.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-lan.js",
+          "what": "module",
+          "bytes": 7933,
+          "sha256": "b2a5fb9080fe05fab79eccd3f88804226468eee1130fdc9f732d330004c3a3d7",
+          "source": "host/room-seat/src/mp-lan.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-netem.js",
+          "what": "module",
+          "bytes": 4002,
+          "sha256": "d2b31c882fa1f2a43372dc564822253712372b3b2b383dac6bed7ef4f7426220",
+          "source": "host/room-seat/src/mp-netem.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-public.js",
+          "what": "module",
+          "bytes": 11761,
+          "sha256": "ce286b17706eaac51f2ea9a450424f0c0042f61dcf19c08592b5c11aacbeb69c",
+          "source": "host/room-seat/src/mp-public.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-rtc.js",
+          "what": "module",
+          "bytes": 17202,
+          "sha256": "d1777992f140951d30ddbbef442dcc95973097da4a3bf3af501576027d85693e",
+          "source": "host/room-seat/src/mp-rtc.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-seat-auto.js",
+          "what": "module",
+          "bytes": 5985,
+          "sha256": "e66a0df6c20c0bc0bc9f64a0b0ba8230a341cb49f1fc4a2ed2ee87d16da782d7",
+          "source": "host/room-seat/src/mp-seat-auto.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-seat-eject.js",
+          "what": "module",
+          "bytes": 10664,
+          "sha256": "05a897e461781dbc3fb56ea104e702ee5d7932314ef4734cfafc8fe5ab14e4a8",
+          "source": "host/room-seat/src/mp-seat-eject.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-seat-link-worker.js",
+          "what": "module",
+          "bytes": 12037,
+          "sha256": "ce9f505fecfaa71b06717a61225a1764e1402f5a7f4e1101cf2e69c7e01596e9",
+          "source": "host/room-seat/src/mp-seat-link-worker.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-seat.js",
+          "what": "module",
+          "bytes": 202201,
+          "sha256": "a98a5edf8f90663a6c3f2b08317bdf121097b719b00c08ed128d7df3d1b6cbdb",
+          "source": "host/room-seat/src/mp-seat.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-shadow-log.js",
+          "what": "module",
+          "bytes": 7252,
+          "sha256": "54de640d16db75f159a4c19c29ac7fa891661b1efa27b0d4725ba4c5f0a0100b",
+          "source": "host/room-seat/src/mp-shadow-log.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-stream-input.js",
+          "what": "module",
+          "bytes": 7315,
+          "sha256": "f0317f863e988de85d818b3d87960d251c0fae2d48699ce2d75bc55fe4a4e8a6",
+          "source": "host/room-seat/src/mp-stream-input.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-stream-seat.js",
+          "what": "module",
+          "bytes": 114424,
+          "sha256": "ce7432ed9c9a547d0fde0f8f8623a75b3857f038bedd559c5ae12ad7386c53c4",
+          "source": "host/room-seat/src/mp-stream-seat.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/mp-wire.js",
+          "what": "module",
+          "bytes": 20724,
+          "sha256": "989d270d9f1e9bd629a08fd773881d4ac3f6f29a2dfcbc616cac8ddd1c21c14e",
+          "source": "host/room-seat/src/mp-wire.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/race-pair.js",
+          "what": "module",
+          "bytes": 8567,
+          "sha256": "24d8a7939a1e1bbe93c97d4832f6ecb933c7a705813c1733ca1c5f69f43b5827",
+          "source": "host/room-seat/src/race-pair.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/rom-store.js",
+          "what": "module",
+          "bytes": 5852,
+          "sha256": "d00c457630c18defbd382ac579e00f8fac56e8a6cf7978cf58b98a24b1e8930d",
+          "source": "host/room-seat/src/rom-store.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-closing.js",
+          "what": "module",
+          "bytes": 29503,
+          "sha256": "1b6f923f9e5ca18f1c8f65e0f26386cb2ecfaec5b7119d48647ae4482ef0e11a",
+          "source": "host/room-seat/src/room-closing.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-lease-session.js",
+          "what": "module",
+          "bytes": 7372,
+          "sha256": "c5f7039e69d41444a3c3fdcf4cf56a538fae1dae750563e412e8cdf27dd91aa9",
+          "source": "host/room-seat/src/room-lease-session.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-main-view.js",
+          "what": "module",
+          "bytes": 12943,
+          "sha256": "59714b6ebf44851692b45bd234cb278fa751f038bde3491693e90af0a08e3e4c",
+          "source": "host/room-seat/src/room-main-view.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-nvmem.js",
+          "what": "module",
+          "bytes": 13265,
+          "sha256": "7ac2f32be9b4ab80a56659c408bd799cda1fc9125971ba91ebc7c1f434bc363c",
+          "source": "host/room-seat/src/room-nvmem.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-save-queue.js",
+          "what": "module",
+          "bytes": 22072,
+          "sha256": "3d585f5f2670e715a9912d6f7c2381d7e7777861abbe14eb8dd4dcc6e9c15bdc",
+          "source": "host/room-seat/src/room-save-queue.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-audio.js",
+          "what": "module",
+          "bytes": 31274,
+          "sha256": "b08525a15f1f273a04383ce5617ed300b443225200e27dc760d1cd794f68103c",
+          "source": "host/room-seat/src/room-seat-audio.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-chooser.js",
+          "what": "module",
+          "bytes": 14124,
+          "sha256": "917bff72de455913495cb635ecb8c04f02390da4cbf08379e9edf26ba0854f58",
+          "source": "host/room-seat/src/room-seat-chooser.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-controls.js",
+          "what": "module",
+          "bytes": 17798,
+          "sha256": "ee33acf1605ca78109438ee7bdb8fe1c37a1972349200c3d63604536bfed6dcd",
+          "source": "host/room-seat/src/room-seat-controls.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-handoff.js",
+          "what": "module",
+          "bytes": 28456,
+          "sha256": "a24697efab96df3abb9a4810c80f8d670e53a86f770d2afd265242c2d2dbdb0a",
+          "source": "host/room-seat/src/room-seat-handoff.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-home-speed.js",
+          "what": "module",
+          "bytes": 3227,
+          "sha256": "b5314a1fbdc3551023de0b60c1566407a53b9853210c8909a8772778263fe290",
+          "source": "host/room-seat/src/room-seat-home-speed.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-input.js",
+          "what": "module",
+          "bytes": 21035,
+          "sha256": "a22185bba46712950791686f0424d5368d3c1159a65e8462ab32129bcda40cc4",
+          "source": "host/room-seat/src/room-seat-input.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-layout.js",
+          "what": "module",
+          "bytes": 16998,
+          "sha256": "816c8c2e19a3129cd5b076ecb527007e7496a1e1ded527cbb774fbc5561ffea8",
+          "source": "host/room-seat/src/room-seat-layout.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-net.js",
+          "what": "module",
+          "bytes": 6433,
+          "sha256": "61d6d68872f5a033d09ec3e2a11a99375a9d7b4fcf2caca65e167829e496da5c",
+          "source": "host/room-seat/src/room-seat-net.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-pad-choice.js",
+          "what": "module",
+          "bytes": 5975,
+          "sha256": "64a4ffc3c183c2161d58998ce49e29ee05e5664008365b5f462394685a25ba8c",
+          "source": "host/room-seat/src/room-seat-pad-choice.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-pad-layout.js",
+          "what": "module",
+          "bytes": 22735,
+          "sha256": "2654c789b063159a323e550a111c4279553291abb6b498e86aa9c087046aacf9",
+          "source": "host/room-seat/src/room-seat-pad-layout.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-pad.js",
+          "what": "module",
+          "bytes": 24977,
+          "sha256": "94fb4ca8a79c5cc6023609ca9413b3bcd28371af4461c1ee93a01b248076a305",
+          "source": "host/room-seat/src/room-seat-pad.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-phone.js",
+          "what": "module",
+          "bytes": 6673,
+          "sha256": "7960f3da3b6301b9fd4c36ec964ee47ab0490938fbbdcffb29e59ef998cc0668",
+          "source": "host/room-seat/src/room-seat-phone.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-report.js",
+          "what": "module",
+          "bytes": 30266,
+          "sha256": "6327f658582f4cbeb0dad29e114ac582b559138061d4a775ac96eef837bd663c",
+          "source": "host/room-seat/src/room-seat-report.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-seat-swap.js",
+          "what": "module",
+          "bytes": 18587,
+          "sha256": "903c494efd841d71cb8305859d4733b5e56865fb91527fba0be4bbdcf5a8d457",
+          "source": "host/room-seat/src/room-seat-swap.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/room-stash.js",
+          "what": "module",
+          "bytes": 9912,
+          "sha256": "4b79345733191d7d28f6f8b67954acc47363de6c3374cdecb4bfec171be808de",
+          "source": "host/room-seat/src/room-stash.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/seat-feel.js",
+          "what": "module",
+          "bytes": 5704,
+          "sha256": "cff9b31efb1477518da0893f17f220a9de0b75b87b1eb9966de896f2a4572d89",
+          "source": "host/room-seat/src/seat-feel.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/seat-lease.js",
+          "what": "module",
+          "bytes": 20121,
+          "sha256": "f63d1c8c1bf401eeff5e4506ff8df7c99e11655cab3617dffde12f9b5c8ec4aa",
+          "source": "host/room-seat/src/seat-lease.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/stream-seat-lobby.js",
+          "what": "module",
+          "bytes": 17971,
+          "sha256": "c3da2d4a7b7ad35fc0fa42f7e69b40dfe1365836ebd4fb7c945bfe8b65108320",
+          "source": "host/room-seat/src/stream-seat-lobby.js",
+          "match": "same apart from line ends"
+        }
+      ]
+    },
+    "pilot": {
+      "route": "/pilot",
+      "built": null,
+      "files": [
+        {
+          "path": "SOURCE.txt",
+          "what": "deploy note",
+          "bytes": 1096,
+          "sha256": "155c8fcf6a16468cf9beebc13b4de4969b900d4546aec46a3e18a6ace5e67837"
+        },
+        {
+          "path": "src/audio-mix.js",
+          "what": "module",
+          "bytes": 1736,
+          "sha256": "953c293a94afee186ae38bdba9e9cc280f07d542564f5deb614044ebd4dddbfc",
+          "source": "host/src/audio-mix.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/audio-output.js",
+          "what": "module",
+          "bytes": 6568,
+          "sha256": "65c58b0808f433c991c92343d4754b9368964d2f7c073820866153c04a463346",
+          "source": "host/src/audio-output.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/audio-ring.js",
+          "what": "module",
+          "bytes": 4302,
+          "sha256": "12ca2df42c48dc264d3d3905492bbd0cbf50ecaea28ade3e9e111f40977e6d89",
+          "source": "host/src/audio-ring.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/audio-worklet.js",
+          "what": "module",
+          "bytes": 23211,
+          "sha256": "77ecf4b17b407da244b1520ccdda537bc39c3e0a180b0fb75d5c9a83c105bfe3",
+          "source": "host/src/audio-worklet.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/cabinet-game.js",
+          "what": "module",
+          "bytes": 17694,
+          "sha256": "347dd8daeba9bfbbf67e08ba3b699b69a385ea9e60fe3ad8c8cd31260c22108d",
+          "source": "host/src/cabinet-game.js",
+          "match": "same after the import paths of SOURCE.md section 1"
+        },
+        {
+          "path": "src/cabinet-restart.js",
+          "what": "module",
+          "bytes": 5112,
+          "sha256": "2bb5fcd482133c110a0162307d90072f93ef4c3254a503c73ecdea8c6d9e8107",
+          "source": "host/src/cabinet-restart.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/card-stable.js",
+          "what": "module",
+          "bytes": 36221,
+          "sha256": "0f6b4724072da8c02ed8bbf995e2081d4fce9302ddfde7ef5a049a1f395e744b",
+          "source": "host/src/card-stable.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/card-store.js",
+          "what": "module",
+          "bytes": 7915,
+          "sha256": "2b505fae7a86b7c581fee5073739123d837ffed6605d5f72604fa6675dc1f2ca",
+          "source": "host/src/card-store.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/controls.js",
+          "what": "module",
+          "bytes": 13387,
+          "sha256": "9e0a852b8b1d90035abe90cf28106d0e740941da93c687d39e6191f33609b9bc",
+          "source": "host/src/controls.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/core/flycast_libretro.js",
+          "what": "core",
+          "bytes": 227029,
+          "sha256": "15b4a76daad7e3f378fd0935ba642df8240eaa3dd86ac19a1b60c4eef534286e"
+        },
+        {
+          "path": "src/core/flycast_libretro.wasm",
+          "what": "core",
+          "bytes": 4391105,
+          "sha256": "c8010a236f17c11998fc9915e71fb3c247c0f8c03e5c9a3d96ed90a5d2afa6b7",
+          "flycast_version": "v2.6-318-g4cb999d50"
+        },
+        {
+          "path": "src/core-bridge.js",
+          "what": "module",
+          "bytes": 5603,
+          "sha256": "18dd2c530e750b4fd8ec513a0c4b8e371f76aba65d26fbeadef65a93ec0dc7e3",
+          "source": "host/src/core-bridge.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/edition-b-spec.js",
+          "what": "module",
+          "bytes": 2582,
+          "sha256": "22390c85bd811264362b9ec932fff481d6690e85b41f47308eb590727cef01fd",
+          "source": "host/src/edition-b-spec.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/edition-b.js",
+          "what": "module",
+          "bytes": 21550,
+          "sha256": "919478f968ae8a5cdf26b0d0862f6798c7ecc2d4d532cc49e21c37773684926c",
+          "source": "host/src/edition-b.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/editions.js",
+          "what": "module",
+          "bytes": 3430,
+          "sha256": "f9336895ce9d3c7e99023a31db762ed5af1f957ede753eddd6290f2a5ad9f394",
+          "source": "host/src/editions.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/feel-trace.js",
+          "what": "module",
+          "bytes": 1774,
+          "sha256": "e4b445b1eaf38c8e14da76478c15922918621be9b65174b9381ce5a171cdf1b5",
+          "source": "host/src/feel-trace.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/input-map.js",
+          "what": "module",
+          "bytes": 8289,
+          "sha256": "252169d75832f504f9df69544e4be194467849e7236a3817b4ce7d87378dd749",
+          "source": "host/src/input-map.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lab-game-set.js",
+          "what": "module",
+          "bytes": 2679,
+          "sha256": "ba374bf5ece959d7fd42e672ec927475ea3887a52b5711f64b5dfe87b52fb322",
+          "source": "host/src/lab-game-set.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lb/core/flycast_libretro.js",
+          "what": "core",
+          "bytes": 234761,
+          "sha256": "d7bd2e87d2c5077ee551697e5c34824aa7a1f32b22161ce099fd0f197ffbb157"
+        },
+        {
+          "path": "src/lb/core/flycast_libretro.wasm",
+          "what": "core",
+          "bytes": 4413188,
+          "sha256": "6b4022edb2096c5380e9b2c01cd2db3429f2e4951e58afeff51161ce079902bf",
+          "flycast_version": "v2.6-328-gb3e207a43"
+        },
+        {
+          "path": "src/lb/lb-board-worker.js",
+          "what": "module",
+          "bytes": 18716,
+          "sha256": "36a3e893a66f59d4abdfabe96db3faa94667e5b2ec575ea63beb29f3c3e581ed",
+          "source": "host/src/lb-board-worker.js",
+          "match": "same after the import paths of SOURCE.md section 1"
+        },
+        {
+          "path": "src/lb/lb-cabinet.js",
+          "what": "module",
+          "bytes": 22117,
+          "sha256": "853b281e0ff71fd09eb7dd89959a6b6e06c284e376e568396fb8e3795cbe73a1",
+          "source": "host/src/lb-cabinet.js",
+          "match": "same after the import paths of SOURCE.md section 1"
+        },
+        {
+          "path": "src/lb/lb-hub-worker.js",
+          "what": "module",
+          "bytes": 17276,
+          "sha256": "24dfa8f2abc90bf5f9840537d95a81ba982db38228addf4abc430238e874153e",
+          "source": "host/src/lb-hub-worker.js",
+          "match": "same after the import paths of SOURCE.md section 1"
+        },
+        {
+          "path": "src/lb/lb-lockstep.js",
+          "what": "module",
+          "bytes": 9293,
+          "sha256": "e84f195fff1394f95effb64cf7aae4e5b49d44ca50affe70b60bd3480547db9b",
+          "source": "host/src/lb-lockstep.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lb/lb-net-delay.js",
+          "what": "module",
+          "bytes": 6465,
+          "sha256": "b287a5abb3c99e54f9ad7238ecf2e72059cfebc1a07aa49d416cff6e950bd225",
+          "source": "host/src/lb-net-delay.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/lb/lb-net-layout.js",
+          "what": "module",
+          "bytes": 1966,
+          "sha256": "b0eb10747ea32a932f700e16e8ab50cba8dd9d11fa72319dfc92e19f0a8a66a9",
+          "source": "host/src/lb-net-layout.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/libretro-host.js",
+          "what": "module",
+          "bytes": 12237,
+          "sha256": "3751dd4608cc081d84c590747b53d302c6cf2cdf4ef97a10ff5cd3a0b3590fec",
+          "source": "host/src/libretro-host.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/main.js",
+          "what": "module",
+          "bytes": 38308,
+          "sha256": "90413d49f79a779e829adb18b6e97422872c83483fb000cd4beaca223402b372",
+          "source": "host/src/main.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/page-start.js",
+          "what": "module",
+          "bytes": 2244,
+          "sha256": "70e584d0d3d9c0bafb8a621c31c2b078381f42b6876ef4306e0cd1c20c49a733",
+          "source": "host/src/page-start.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/pilot-feedback.js",
+          "what": "module",
+          "bytes": 7418,
+          "sha256": "2b083a2fd254c7050c370be829a7acce3d2c1b74330221703df198f23cf49cb2",
+          "source": "host/src/pilot-feedback.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/race-pair.js",
+          "what": "module",
+          "bytes": 8570,
+          "sha256": "2f4e88b8d99a8856743495156722788cdee0b4374805ac89785a3ef80eaa4d44",
+          "source": "host/src/race-pair.js",
+          "match": "same after the import paths of SOURCE.md section 1"
+        },
+        {
+          "path": "src/rom-picker.js",
+          "what": "module",
+          "bytes": 2603,
+          "sha256": "377938fc291389eb1efaffed5bd4ee38dfb249fa3bc44f45cc3e78cfd8e7e770",
+          "source": "host/src/rom-picker.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/rom-setup.js",
+          "what": "module",
+          "bytes": 7485,
+          "sha256": "c4da61210bf1136f7f3ab5825160212371264fe9b3d6951d9995068b4555fd8f",
+          "source": "host/src/rom-setup.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/rom-store.js",
+          "what": "module",
+          "bytes": 5852,
+          "sha256": "d00c457630c18defbd382ac579e00f8fac56e8a6cf7978cf58b98a24b1e8930d",
+          "source": "host/src/rom-store.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/seat-feel.js",
+          "what": "module",
+          "bytes": 5704,
+          "sha256": "cff9b31efb1477518da0893f17f220a9de0b75b87b1eb9966de896f2a4572d89",
+          "source": "host/src/seat-feel.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/stable-auth.js",
+          "what": "module",
+          "bytes": 3100,
+          "sha256": "10d7e654f2fe2b823106301acd9b995a40c9949353c09ff8456e3907175d4523",
+          "source": "host/src/stable-auth.js",
+          "match": "same apart from line ends"
+        },
+        {
+          "path": "src/video.js",
+          "what": "module",
+          "bytes": 1667,
+          "sha256": "cd170b026e616081fb186744443f96f930ee484ec0965595d54ff54703c16b00",
+          "source": "host/src/video.js",
+          "match": "same apart from line ends"
+        }
+      ]
+    }
+  },
+  "recorded_utc": "2026-12-06T13:42:35Z",
+  "reviewer": null,
+  "source_kept_until": "Project policy: kept public indefinitely, and never less than three years after these files were last served."
+}
