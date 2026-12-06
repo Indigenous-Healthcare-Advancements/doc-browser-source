@@ -995,6 +995,18 @@ Object.assign(window.stream, {
 // The cabinet page's side of the facade (see the head of this file).
 if (facadeOn) {
   window.stream.facade = {
+    // REFRESH (2026-12-06, John R Reeves III, MHA, the "broadcast reset"): the seat's own picture and sound (its link
+    // to the room, made again as the page does by itself when the picture stops: the room keeps the station for the
+    // resume, so the seat, the card and the race are untouched) and the room's main screen. 'ok' or why not.
+    refreshMedia() {
+      if (state.phase !== 'streaming' || !state.taken || !peer) return 'not playing yet';
+      state.refreshes = (state.refreshes || 0) + 1;
+      seatLog.add('refresh', String(state.refreshes));
+      if (mainView && typeof mainView.restart === 'function') { try { mainView.restart(); } catch { /* the seat link is the one that matters */ } }
+      say('Refreshing your picture...');
+      try { peer.close('refresh'); } catch (err) { return `failed: ${String(err && err.message ? err.message : err).slice(0, 60)}`; }
+      return 'ok';
+    },
     // The seat's own picture and sound (its peer link), and the room's main screen with its sound (room-main-view.js).
     tracks: () => ({ video: facadeTracks.video, audio: facadeTracks.audio, main: mainVideo ? mainVideo.srcObject || null : null, mainAudio: mainSound || null }),
     // The cabinet seat page's input message, {type: 'keydown' | 'keyup', key: action}: the same nine actions.

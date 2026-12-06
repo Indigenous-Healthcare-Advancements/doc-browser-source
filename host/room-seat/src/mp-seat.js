@@ -3006,6 +3006,14 @@ if (facadeOn) {
   const promptOpen = () => (typeof filesAskUp === 'function' && filesAskUp()) || (!!filesBox && !filesBox.hidden) || dlgs.some((d) => !d.hidden && d.id !== 'leave-confirm');
   const sound = () => (seatAudio ? seatAudio.state() : null);
   window.seat.facade = {
+    // REFRESH (2026-12-06, John R Reeves III, MHA, the "broadcast reset"): the room's main screen and its sound are made
+    // again. The game runs on this page, so the seat, the card and the race are untouched. 'ok' or why not.
+    refreshMedia() {
+      if (!mainView || typeof mainView.restart !== 'function') return 'no main screen';
+      try { mainView.restart(); } catch (err) { return `failed: ${String(err && err.message ? err.message : err).slice(0, 60)}`; }
+      seatLog.add('refresh', 'main');
+      return 'ok';
+    },
     // The room's main screen (room-main-view.js): the cabinet page shows it in its own mains. The seat screen is this
     // page's own canvas, which the cabinet page shows by laying the frame over its seat screen.
     tracks: () => ({ video: null, main: mainVideo ? mainVideo.srcObject || null : null, mainAudio: null }),

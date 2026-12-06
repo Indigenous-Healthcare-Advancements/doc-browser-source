@@ -64,7 +64,7 @@ export function opusStereo(sdp) {
   return lines.join(eol);
 }
 
-// createMainView({ video, whepUrl, audio, onAudio, RTC, fetchImpl, setTimer, clearTimer, now, log }): { start(), stop(), state() }.
+// createMainView({ video, whepUrl, audio, onAudio, RTC, fetchImpl, setTimer, clearTimer, now, log }): { start(), stop(), restart(), state() }.
 // audio (default on): the room's main cabinet sound is asked for too. It is never played by the video element (the
 // page keeps that muted): onAudio(stream) hands the page the stream that carries it, for its own sound path
 // (room-seat-audio.js setMain), and onAudio(null) says it is gone. A room that publishes no sound simply never calls it.
@@ -194,5 +194,15 @@ export function createMainView({
     if (s) fetchImpl(s, { method: 'DELETE' }).catch(() => {});
   }
 
-  return { start, stop, state: () => ({ ...st }) };
+  // REFRESH (2026-12-06, John R Reeves III, MHA: the "broadcast reset"): the picture and its sound made again from
+  // nothing, at once, with the retry wait back at its shortest. The member asked, so no back-off is owed.
+  function restart() {
+    stop();
+    stopped = false;
+    retryMs = VIEW_DEFAULTS.retryMinMs;
+    st.restarts = (st.restarts || 0) + 1;
+    return start();
+  }
+
+  return { start, stop, restart, state: () => ({ ...st }) };
 }
