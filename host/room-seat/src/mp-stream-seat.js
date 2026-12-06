@@ -127,7 +127,7 @@ const facadeTracks = { video: null, audio: null };
 // every rule the browser seat has (Coin, Test and Service never; nothing sticks down on blur or hidden; named holds).
 // Here its port 0 mask goes on the frm channel instead of into a board.
 let seatInput = null;
-try { seatInput = createRoomSeatInput({ win: window }); } catch { seatInput = null; }
+try { seatInput = createRoomSeatInput({ win: window, gamepads: !facadeOn }); } catch { seatInput = null; }
 const inputMask = () => (seatInput ? seatInput.input.inputState(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK) : 0);
 
 // ---- the card ----

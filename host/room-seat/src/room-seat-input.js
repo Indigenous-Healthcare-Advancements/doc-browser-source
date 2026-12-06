@@ -165,7 +165,7 @@ export function seatGamepadMap(c) {
 // buffer goes to the board's init message as `input` (lb-board-worker.js). The page keeps the buffer's port 0 in
 // step with the input state on every change, and polls connected controllers once per animation frame.
 // storage defaults to the page's localStorage, READ ONLY here (this module never writes it).
-export function createRoomSeatInput({ win = globalThis.window, storage, party = false, padChoice = null } = {}) {
+export function createRoomSeatInput({ win = globalThis.window, storage, party = false, padChoice = null, gamepads = true } = {}) {
   if (storage === undefined) { try { storage = win && win.localStorage ? win.localStorage : null; } catch { storage = null; } }
   const buffer = allocateInputBuffer();
   const i32 = new Int32Array(buffer);
@@ -289,8 +289,10 @@ export function createRoomSeatInput({ win = globalThis.window, storage, party = 
     } catch { /* no pads */ }
     raf = win.requestAnimationFrame ? win.requestAnimationFrame(poll) : 0;
   };
-  // A party panel reads no controller itself: the party page owns them all.
-  if (!party && win && win.requestAnimationFrame) raf = win.requestAnimationFrame(poll);
+  // A party panel reads no controller itself: the party page owns them all. Nor does a seat page under the lobby's
+  // cabinet seat page (gamepads: false, ?facade=1): that page reads the controller and presses through padPress, so
+  // its controls panel and button arranging silence it (doc-ops #1481: read twice before).
+  if (!party && gamepads && win && win.requestAnimationFrame) raf = win.requestAnimationFrame(poll);
   // A storage change from another tab (the cabinet seat's mapper, or a later panel here) applies at once.
   const reload = () => { controls = loadSeatControls(storage); input.setMaps({ keyboardMap: seatKeyboardMap(controls), gamepadMap: seatGamepadMap(controls) }); };
   const onStorage = (e) => { if (!e || e.key === SEAT_CONTROLS_KEY || e.key === null) reload(); };

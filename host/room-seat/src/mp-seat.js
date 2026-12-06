@@ -187,7 +187,7 @@ let filesTimer = null;
 let seatInputFault = null;
 // DOC Home's home seat (not a party panel): a controller per window (room-seat-pad-choice.js).
 const homePadChoice = () => { try { return createPadChoice({ win: window }); } catch { return null; } };
-if (handoff) { try { seatInput = createRoomSeatInput({ win: window, party: partyOn, padChoice: metas.expect && metas.expect.home && !partyOn ? homePadChoice() : null }); } catch (err) { seatInputFault = `controls not started (${String(err && err.message ? err.message : err).slice(0, 60)})`; } }
+if (handoff) { try { seatInput = createRoomSeatInput({ win: window, party: partyOn, padChoice: metas.expect && metas.expect.home && !partyOn ? homePadChoice() : null, gamepads: !facadeOn }); } catch (err) { seatInputFault = `controls not started (${String(err && err.message ? err.message : err).slice(0, 60)})`; } }
 // Keys typed in the page's first moments belong to the page before it: the F shortcut waits this long.
 const TYPED_AHEAD_MS = 5000;
 // How long a refusal's own words stay on the page before it goes back.
