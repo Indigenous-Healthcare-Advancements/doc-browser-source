@@ -56,6 +56,14 @@ export const SWAP_FALLBACK_TEXT = 'You cannot change horses right now. Try again
 const HAND_LINE_END = ' is in your hand. Press Insert card to put it in.';
 export const isHandLine = (text) => typeof text === 'string' && text.endsWith(HAND_LINE_END);
 /** The seat's own lines (things the lobby never sees): plain words, no codes. */
+// THE RELEASES WHOSE SEATS OPEN "Which horse next?" WHEN THE GAME GIVES THE CARD BACK (and whose lobby changes horses
+// in the seat: doc-arcade lib/roomSeatSwap SWAP_ROMS). Rev C, and Rev C Rebalanced (both editions), which runs from the
+// stock Rev C files (editions.js filesFrom 'A'), so its eject is Rev C's (John R Reeves III, MHA, 2026-12-06: "all of
+// our rooms operate the same"). Rev D and DOC II join after a lab check of their eject; DOC '99 and DOC 2000 (stints)
+// wait for their latch work.
+export const CARD_OUT_CHOOSER_RELEASES = Object.freeze(['revc', 'revcb', 'revcb2']);
+export const cardOutChooser = (release) => CARD_OUT_CHOOSER_RELEASES.includes(String(release || ''));
+
 export const SWAP_TEXT = Object.freeze({
   cardBusy: (name) => `${name}'s card is still being saved. Try again in a moment.`,
   cardIn: (name) => `${name} is still in the game. Finish this game first: when the game gives the card back you can change horses.`,
