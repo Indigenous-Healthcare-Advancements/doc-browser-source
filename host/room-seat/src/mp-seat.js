@@ -67,7 +67,7 @@ import { createSeatAudio, soundButtonView, mainButtonView, soundPromptView } fro
 import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-seat-layout.js';
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
 import { createLeaseSessions, leaseView } from './room-lease-session.js';
-import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT } from './room-seat-swap.js';
+import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, cardOutChooser } from './room-seat-swap.js';
 import { chooserView, createHorseChooser } from './room-seat-chooser.js';
 import { createSeatCalls, giveBackRefusedSeat } from './room-seat-net.js';
 import { checkGameFiles, gameRefusalText, gameCheckWanted } from './game-check.js';
@@ -879,7 +879,7 @@ function filesAskShow(why = null) {
   if (filesAskUp()) { if (why) filesUi.status.textContent = why; return; }
   state.filesAsk = { up: true, at: Date.now() };
   const set = labGameSet(releaseEdition(handoff.release));
-  const label = handoff.release === 'revc' ? 'Rev C' : handoff.release === 'doc99' ? "DOC '99" : handoff.release === 'revcb' ? 'Rev C Rebalanced' : handoff.release === 'revd' ? 'Rev D' : handoff.release === 'doc2k' ? 'DOC 2000' : handoff.release === 'doc2' ? 'DOC II' : handoff.release === 'doc2en' ? 'DOC II English' : '';
+  const label = handoff.release === 'revc' ? 'Rev C' : handoff.release === 'doc99' ? "DOC '99" : handoff.release === 'revcb' || handoff.release === 'revcb2' ? 'Rev C Rebalanced' : handoff.release === 'revd' ? 'Rev D' : handoff.release === 'doc2k' ? 'DOC 2000' : handoff.release === 'doc2' ? 'DOC II' : handoff.release === 'doc2en' ? 'DOC II English' : '';
   // Rev C Rebalanced (revcb, and revcb2's final recipe) runs from the stock Rev C files (editions.js filesFrom 'A'):
   // the player must not go looking for a "Rebalanced" file, so the panel says which files to choose.
   if (filesUi.text && (handoff.release === 'revcb' || handoff.release === 'revcb2')) filesUi.text.textContent = REVCB_FILES_TEXT;
@@ -1230,7 +1230,7 @@ function maybeStart() {
           // says what to do: Insert card (DOC II lab jp4k, 2026-12-04: the game's menu timer took QUIT after a race and
           // the line went on saying the card was in the game; lab jp8l: a new horse's "is saved. You can enter the next
           // race." stayed up the same way).
-          else if (!state.roomEnd && handoff && handoff.release !== 'revc' && !REINSERT_RELEASES.has(handoff.release) && (msg.textContent === lineWritten || msg.textContent === newHorseSavedLine || msg.textContent === SWAP_TEXT.cardNowIn(horseNow()))) { msg.textContent = SWAP_TEXT.done(horseNow()); lineWritten = null; }
+          else if (!state.roomEnd && handoff && !cardOutChooser(handoff.release) && !REINSERT_RELEASES.has(handoff.release) && (msg.textContent === lineWritten || msg.textContent === newHorseSavedLine || msg.textContent === SWAP_TEXT.cardNowIn(horseNow()))) { msg.textContent = SWAP_TEXT.done(horseNow()); lineWritten = null; }
           cardCameOut(cardGen);
         }
         reader.outs++;
@@ -2315,8 +2315,8 @@ async function refillReader(s, { stillIn = false, quiet = false } = {}) {
 // the reader and the member plays on (or leaves) as before.
 async function cardCameOut(gen) {
   if (!chooser || !seatCalls || cardOutBusy || state.roomEnd || swapRun || chooserAsking || chooser.isOpen() || state.otherHorse) return;
-  // Rev C only: the lab run that established the eject was Rev C's, and the lobby changes horses in Rev C rooms only.
-  if (handoff.release !== 'revc') return;
+  // The releases whose eject is Rev C's (room-seat-swap.js CARD_OUT_CHOOSER_RELEASES).
+  if (!cardOutChooser(handoff.release)) return;
   const s = session;
   if (!s || sessions.owner(gen) !== s || !s.queue || !board || boardDead || state.phase !== 'seated' || newHorseWaiting()) return;
   cardOutBusy = true;

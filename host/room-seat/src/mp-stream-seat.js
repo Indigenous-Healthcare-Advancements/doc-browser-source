@@ -37,7 +37,7 @@ import { roomEndOfSeat, SEAT_END_REASONS, ROOM_RESTART_REASON, ROOM_RESTART_TEXT
 import { REQUEST_TIMEOUT_MS as SAVE_REQUEST_MS } from './room-save-queue.js';
 import { giveBackRefusedSeat, createSeatCalls } from './room-seat-net.js';
 import { leaseView } from './room-lease-session.js';
-import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT } from './room-seat-swap.js';
+import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, cardOutChooser } from './room-seat-swap.js';
 import { chooserView, createHorseChooser } from './room-seat-chooser.js';
 import { createStreamLobby, createStreamLeaseChain, streamSeatMetas, streamEndNote, LINK_LOST_RE, NEW_HORSE_WORDS, LEAVE_DRAIN_MS } from './stream-seat-lobby.js';
 import { roomSeatIntake, isReload, handoffIceServers, mainViewIceServers, ROOM_SEAT_HANDOFF_KEY, wayBackWords, serverNow } from './room-seat-handoff.js';
@@ -1318,7 +1318,7 @@ const CARD_OUT_LEAD = (name) => `The game has given ${name}'s card back. Take an
 let cardOutBusy = false;
 async function cardCameOut(out) {
   if (!chooser || !seatCalls || cardOutBusy || seatEnding() || swapRun || chooserAsking || chooser.isOpen() || state.otherHorse) return;
-  if (!handoff || handoff.release !== 'revc') return;
+  if (!handoff || !cardOutChooser(handoff.release)) return;
   const l = lobby;
   if (!out || out.lobby !== l || state.phase !== 'streaming' || !state.link.open || (state.newHorse && !state.newHorse.created) || !liveCard) return;
   cardOutBusy = true;
