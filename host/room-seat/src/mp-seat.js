@@ -105,7 +105,10 @@ const handoff = intake ? intake.handoff : null;
 if (intake && intake.giveBack) giveBackRefusedSeat(intake.giveBack);
 // No seat to open: the lobby says so on arrival (room-closing.js markSeatEndNote), instead of a bounce with no words.
 if (intake && intake.go && !isReload()) markSeatEndNote('no_seat');
-if (intake && intake.go) location.replace(intake.go);
+// No seat to open under the lobby's cabinet page (the facade, below): the cabinet page goes back, not this hidden frame.
+if (intake && intake.go && window.parent !== window && /[?&]facade=1(?:&|$)/.test(location.search)) {
+  try { window.parent.postMessage({ src: 'doc-stream-facade', kind: 'end', text: '', returnPath: intake.go }, location.origin); } catch { /* parent gone */ }
+} else if (intake && intake.go) location.replace(intake.go);
 // THE CABINET FACADE (2026-12-06, John R Reeves III, MHA: a room seat must look and feel exactly like a server
 // cabinet's seat, on a computer as on a phone): with ?facade=1 inside a same-origin frame, this page runs under the
 // lobby's cabinet seat page (doc-arcade SeatPlayer). The lobby lays the frame exactly over its seat screen, so this
@@ -133,6 +136,9 @@ if (facadeOn) {
     'html.facade #leave-confirm, html.facade #menu-btn, html.facade #bar-msg, html.facade #bar-leave, html.facade .docpad { display: none !important; }',
     'html.facade #stage { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; margin: 0 !important;',
     '  display: flex !important; align-items: center; justify-content: center; background: #000; }',
+    // A dialog up: the cabinet page shows through (its screens, its rail), as under a cabinet's own dialogs.
+    'html.facade.facade-prompt, html.facade.facade-prompt body, html.facade.facade-prompt #stage { background: transparent !important; }',
+    'html.facade.facade-prompt #stage canvas#screen { visibility: hidden; }',
     'html.facade #stage canvas#screen { position: static !important; width: 100% !important; height: 100% !important; object-fit: contain; margin: 0 !important; }',
   ].join(' ');
   document.head.appendChild(css);
@@ -3004,7 +3010,7 @@ if (facadeOn) {
     },
   };
   let wasOpen = false;
-  const look = () => { const o = promptOpen(); if (o !== wasOpen) { wasOpen = o; facadeTell('prompt', { open: o }); } };
+  const look = () => { const o = promptOpen(); if (o !== wasOpen) { wasOpen = o; document.documentElement.classList.toggle('facade-prompt', o); facadeTell('prompt', { open: o }); } };
   if (typeof MutationObserver === 'function') {
     const watch = new MutationObserver(look);
     for (const d of [...dlgs, filesBox].filter(Boolean)) watch.observe(d, { attributes: true, attributeFilter: ['hidden'] });

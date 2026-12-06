@@ -63,7 +63,8 @@ const frag = new URLSearchParams(location.hash.slice(1));
 const metas = streamSeatMetas();
 const intake = metas.lobby ? roomSeatIntake({ now: Date.now(), expect: metas.expect, reload: isReload(), key: metas.key || ROOM_SEAT_HANDOFF_KEY }) : null;
 const handoff = intake && intake.handoff ? intake.handoff : null;
-if (intake && intake.go) location.replace(intake.go);
+// Under the cabinet page the way back is the cabinet page's: it goes, not this hidden frame.
+if (intake && intake.go) { if (facadeOn) facadeTell('end', { text: '', returnPath: intake.go }); else location.replace(intake.go); }
 const ticket = handoff ? handoff.room_ticket : frag.get('ticket') || '';
 const leaseId = frag.get('lease') || '';
 const seatKey = frag.get('key') || '';
