@@ -1,0 +1,433 @@
+<!doctype html>
+<!-- mp-stream-seat.html: THE STREAMED SEAT, the member's page (2026-11-26, LAB ONLY in Phase A; design
+     C:\dev\doc-lab\stream-seat-1126\DESIGN.md). No game files and no board here: the room runs this station's board
+     (src/mp-room-stream.js) and sends its picture on the seat's own peer link; this page sends the buttons and is the
+     card's only writer (it checks the card out and saves every write the room forwards, in order).
+     ON A PHONE (2026-12-05, John R Reeves III, MHA: "port over just as we do now"): the browser seat's page, as it is
+     (mp-seat.html): its style sheet is copied here whole, with the player's own picture a video in the canvas's place,
+     and src/mp-stream-seat.js drives the browser seat's own modules (layout, on-screen buttons, wake lock, buzz, the
+     main screen and its sound, the controls panel). A test checks the style sheet still matches mp-seat.html's.
+     LAB: the room ticket, the lab lease and its seat key in the URL fragment (#ticket=&lease=&key=, never the query);
+     ?signal= the lab supervisor, ?lan= the LAN allowlist, ?stub= the lab lease stub.
+     Copyright (C) 2026 John R Reeves III. SPDX-License-Identifier: GPL-2.0-or-later. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DOC streamed seat</title>
+<style>
+  body { margin: 0; background: #111; color: #ddd; font: 13px system-ui, sans-serif; }
+  header { padding: 8px 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  /* The picture fits the window (4:3, never wider than it is tall allows); full screen fills the screen. */
+  #stage { margin: 6px 12px; }
+  #screen { width: min(calc(100vw - 24px), calc((100vh - 120px) * 4 / 3), 1280px); aspect-ratio: 4 / 3; height: auto; background: #000; display: block; min-width: 320px; }
+  #stage:fullscreen { margin: 0; background: #000; display: flex; align-items: center; justify-content: center; }
+  #stage:fullscreen #screen { width: min(100vw, calc(100vh * 4 / 3)); }
+  /* Option A step 2: the room's main screen on top (8:3, both halves), the player's own screen below (4:3), sized
+     together by mp-seat.js fitMain (--mw, --sw); the pad keeps off the main screen and sits beside the player's. */
+  body.main-on #stage { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  body.main-on #main { display: block; width: var(--mw, 960px); aspect-ratio: 8 / 3; height: auto; background: #000; object-fit: contain; }
+  body.main-on #stage #screen { width: var(--sw, 480px); min-width: 0; margin-left: auto; margin-right: auto; }
+  body.main-on #stage:fullscreen { justify-content: flex-start; }
+  #status { white-space: pre; font-family: ui-monospace, monospace; font-size: 12px; padding: 6px 12px; }
+  #notice { margin: 4px 12px 0; padding: 8px 12px; background: #4a3a10; color: #ffe7a8; border: 1px solid #8a6a20; border-radius: 6px; font-size: 14px; }
+  #notice[hidden] { display: none; }
+  /* The seat's own sound (src/room-seat-audio.js): on by default, with a mute and a level; and the same pair for the
+     room's main cabinet sound (Main), shown once that sound arrives with the main screen. */
+  #sound.attn, #main-sound.attn { background: #d8a630; color: #1a1408; border-color: #d8a630; font-weight: 600; }
+  #sound-level, #main-level { width: 90px; accent-color: #d8a630; vertical-align: middle; }
+  #sound[hidden], #sound-level[hidden], #main-sound[hidden], #main-level[hidden] { display: none; }
+  /* Each sound button stays on one row with its own level, however the header wraps; a pair with nothing shown takes no room. */
+  .lvl { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .lvl:not(:has(> :not([hidden]))) { display: none; }
+  /* The sound prompt (mp-seat.js startSeatAudio): large, over the top of the stage (the main screen when there is one),
+     whenever the browser is holding the sound until the player touches the page; gone once sound runs. Dark text on
+     gold: 8.2 to 1. */
+  #sound-ask { position: absolute; z-index: 6; left: 50%; top: 10px; transform: translateX(-50%); box-sizing: border-box; min-width: 200px; min-height: 56px; padding: 12px 22px;
+    font: 700 18px system-ui, sans-serif; color: #1a1408; background: #d8a630; border: 2px solid #fff3c4; border-radius: 28px; box-shadow: 0 6px 22px rgba(0, 0, 0, .6); cursor: pointer;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  #sound-ask[hidden] { display: none; }
+  #sound-ask:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  /* The waiting card (mp-seat.js seat wait): over the player's own screen until the game is on it. */
+  #stage { position: relative; }
+  #wait { position: absolute; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; box-sizing: border-box;
+    background: rgba(8, 12, 10, .92); color: #f2f0e8; text-align: center; pointer-events: none; overflow: hidden; }
+  #wait[hidden] { display: none; }
+  #wait-title { font-size: clamp(16px, 2.4vw, 22px); font-weight: 600; }
+  #wait-text { font-size: clamp(13px, 1.8vw, 16px); max-width: 34em; color: #d6d2c4; }
+  #wait-steps { display: flex; gap: 6px; }
+  #wait-steps i { width: 34px; height: 6px; border-radius: 3px; background: #4a4a44; }
+  #wait-steps i.done { background: #8cc2b0; }
+  #wait-steps i.now { background: #8cc2b0; animation: waitpulse 1.2s ease-in-out infinite; }
+  #wait-time { font-size: 12px; color: #a8a59c; font-variant-numeric: tabular-nums; }
+  @keyframes waitpulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { #wait-steps i.now { animation: none; } }
+  .seat-dlg, .cm-ov { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 10; }
+  .seat-dlg[hidden] { display: none; }
+  .seat-dlg > div, .cm-modal { background: #1d1d1d; color: #eee; border: 1px solid #444; border-radius: 8px; padding: 14px 16px; max-width: min(92vw, 520px); max-height: 88vh; overflow: auto; }
+  .seat-dlg p { margin: 0 0 12px; font-size: 14px; }
+  .seat-dlg button, .cm-modal button { font: inherit; color: #eee; background: #333; border: 1px solid #555; border-radius: 5px; padding: 5px 10px; cursor: pointer; }
+  .seat-dlg button.go { background: #7a2a1f; border-color: #a33; }
+  /* The game files panel (mp-seat.js, the first visit of 2026-11-24): over the player's own screen, where the waiting
+     card sits, while the seat has no game files. Not a veil: the header, the menu and Leave seat stay in reach. */
+  #files-ask { position: absolute; z-index: 5; box-sizing: border-box; display: flex; overflow: auto; padding: 14px; text-align: center;
+    background: rgba(8, 12, 10, 0.97); color: #f2f0e8; border: 2px solid #d8a630; border-radius: 8px; }
+  #files-ask[hidden] { display: none; }
+  #files-in { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 36em; }
+  #files-ask h2 { margin: 0; font-size: clamp(18px, 2.6vw, 24px); font-weight: 700; }
+  #files-ask p { margin: 0; font-size: clamp(14px, 1.8vw, 16px); line-height: 1.35; color: #d6d2c4; }
+  #files-ask p[hidden], #files-ask a[hidden], #files-ask button[hidden], #files-pick[hidden] { display: none; }
+  #files-ask #files-names { color: #f2f0e8; }
+  #files-ask #files-status { color: #ffe7a8; font-weight: 600; }
+  #files-ask #files-status:empty { display: none; }
+  #files-ask #files-held { font-size: 14px; color: #b8b5ac; }
+  #files-pick, #files-own { position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 52px; padding: 0 28px;
+    font: 700 18px system-ui, sans-serif; color: #1a1408; background: #d8a630; border: 1px solid #d8a630; border-radius: 10px; cursor: pointer; touch-action: manipulation; }
+  #files-pick:focus-within, #files-own:focus-visible { outline: 3px solid #ffffff; outline-offset: 2px; }
+  #files-input { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; font-size: 0; }
+  #files-back { font-size: 16px; font-weight: 600; color: #8cc2b0; }
+  /* The horse chooser (src/room-seat-chooser.js, "Which horse next?"). The title, the status line, Keep and Leave seat
+     are always in view; the list of horses scrolls between them when it is longer than the panel. Its colours are that file's
+     CHOOSER_COLORS (the test computes each pair's contrast); a choice that is off has its own colours, never a fade. */
+  #horse-ask > div { display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: min(92vw, 440px); overflow: hidden; color: #eeeeee; background: #1d1d1d; }
+  #horse-ask h2 { margin: 0; font-size: 18px; }
+  #horse-ask p { margin: 0; font-size: 14px; line-height: 1.35; }
+  #horse-ask p[hidden] { display: none; }
+  #horse-list { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-height: 44px; overflow-y: auto; overscroll-behavior: contain; padding: 3px; }
+  #horse-ask .hc-row { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; box-sizing: border-box; width: 100%; min-height: 44px; padding: 6px 12px;
+    text-align: left; font-size: 15px; color: #ffffff; background: #333333; border: 1px solid #555555; border-radius: 6px; }
+  #horse-ask .hc-row.cur { border-color: #d8a630; }
+  #horse-ask .hc-note { font-size: 13px; color: #c8c8c8; }
+  #horse-ask .hc-row:disabled { color: #c8c8c8; background: #262626; cursor: default; }
+  #horse-foot { color: #c8c8c8; }
+  #horse-status { padding: 8px 10px; color: #ffe7a8; background: #4a3a10; border: 1px solid #8a6a20; border-radius: 6px; }
+  /* Keep and Leave seat: one under the other; side by side on a phone held sideways (the shortest screens). */
+  #horse-acts { display: flex; flex: 0 0 auto; flex-direction: column; gap: 8px; }
+  #horse-keep { flex: 0 0 auto; min-height: 44px; font-weight: 600; color: #1a1408; background: #d8a630; border-color: #d8a630; }
+  #horse-keep:disabled { color: #c8c8c8; background: #262626; border-color: #555555; cursor: default; }
+  #horse-leave { flex: 0 0 auto; min-height: 44px; color: #ffffff; background: #7a2a1f; border-color: #aa3333; }
+  #horse-leave:disabled { color: #c8c8c8; background: #262626; border-color: #555555; cursor: default; }
+  #horse-leave[hidden] { display: none; }
+  /* Report a problem (src/room-seat-report.js, docs/problem-reports.md): a small panel with one optional line of
+     text. Every pair of colours here is one the page already uses (the chooser's table: 7.6 to 1 at the least). */
+  #report-ask > div { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; width: min(92vw, 440px); color: #eeeeee; background: #1d1d1d; }
+  /* The report sheet is no veil (the seat test of 2026-11-24: a player must still whip and hold while it is open):
+     it sits at the top of the page, and a touch or a click beside it goes to the game's own buttons under it. */
+  #report-ask { background: none; pointer-events: none; align-items: flex-start; box-sizing: border-box; padding-top: 12px; }
+  #report-ask > div { pointer-events: auto; box-shadow: 0 8px 26px rgba(0, 0, 0, .6); }
+  #report-ask h2 { margin: 0; font-size: 18px; }
+  #report-ask p { margin: 0; font-size: 14px; line-height: 1.35; }
+  #report-ask p[hidden] { display: none; }
+  #report-lead { color: #c8c8c8; }
+  #report-note-label { font-size: 14px; }
+  #report-note { box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 10px; font: inherit; font-size: 15px; color: #ffffff; background: #262626; border: 1px solid #555555; border-radius: 6px; }
+  #report-status { padding: 8px 10px; color: #ffe7a8; background: #4a3a10; border: 1px solid #8a6a20; border-radius: 6px; }
+  #report-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #report-send { min-height: 36px; font-weight: 600; color: #1a1408; background: #d8a630; border-color: #d8a630; }
+  #report-send:disabled { color: #c8c8c8; background: #262626; border-color: #555555; cursor: default; }
+  #report-send[hidden] { display: none; }
+  #report[hidden] { display: none; }
+  .cm-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .cm-head h2 { font-size: 16px; margin: 0; }
+  .cm-tabs { display: flex; gap: 6px; margin: 10px 0; }
+  .cm-tab.on { background: #2f5b8a; border-color: #4a7cb3; }
+  .cm-hint { color: #bbb; margin: 6px 0; }
+  .cm-note { color: #ffd27a; margin: 6px 0; }
+  .cm-rows { display: grid; gap: 4px; }
+  .cm-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; width: 100%; padding: 6px 8px; background: #262626; border: 1px solid #3a3a3a; border-radius: 5px; color: #eee; }
+  .cm-row.is-listening { border-color: #e0b040; }
+  .cm-act span { color: #aaa; }
+  .cm-binds { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .cm-binds kbd { background: #111; border: 1px solid #555; border-radius: 4px; padding: 2px 7px; font-family: ui-monospace, monospace; }
+  .cm-listen { color: #e0b040; }
+  .cm-none { color: #888; }
+  .cm-swap { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 8px 0; }
+  .cm-foot { margin-top: 10px; }
+  .cm-overlay { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; }
+  .cm-overlay small { color: #aaa; }
+  .cm-seg { display: inline-flex; border: 1px solid #555; border-radius: 6px; overflow: hidden; }
+  .cm-modal .cm-seg-opt { border: 0; border-radius: 0; background: #2a2a2a; color: #bbb; }
+  .cm-modal .cm-seg-opt + .cm-seg-opt { border-left: 1px solid #555; }
+  .cm-modal .cm-seg-opt.on { background: #2f5b8a; color: #fff; }
+  /* The on-screen buttons (room-seat-pad.js), drawn like the cabinet seat's (doc-arcade globals.css .docpad). The
+     container is a click-through layer over the whole viewport, inside #stage so it stays in full screen; every button
+     opts back in and sits at its saved centre. While it shows, the picture is centred so the two gutters are free. */
+  body.pad-on #stage #screen { margin-left: auto; margin-right: auto; }
+  .docpad { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+  .docbtn {
+    position: absolute; transform: translate(-50%, -50%); pointer-events: auto;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: none;
+    padding: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+    font: 800 13px system-ui, sans-serif; color: #fff;
+    border: 2px solid rgba(232, 236, 240, 0.55);
+    background: linear-gradient(180deg, rgba(150, 158, 166, 0.5), rgba(74, 82, 90, 0.5));
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    transition: transform 90ms ease, filter 90ms ease; cursor: pointer;
+  }
+  .docbtn:active { transform: translate(-50%, -50%) scale(0.94); filter: brightness(1.25); }
+  .docbtn .dm-txt { font-size: 15px; letter-spacing: 0.5px; line-height: 1; }
+  .docbtn .dm-card { width: 62%; height: auto; }
+  /* No horse artwork here (no image assets): in the cabinet skin Hold and Whip carry their word, as printed on the
+     deck, a little larger than the cabinet seat's caption. */
+  .docbtn .dm-word { font-size: 16px; line-height: 1; letter-spacing: 1px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); max-width: 92%; overflow: hidden; }
+  .docbtn .dm-word:lang(ja) { letter-spacing: 0; font-size: 18px; }
+  /* Arrows: bare silver triangles on the plate, in a square touch target. */
+  .docbtn.dpad { border: 0; background: none; box-shadow: none; color: #e6eaee; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.5)); }
+  .docbtn.dpad .dm-arrow { width: 88%; height: 88%; }
+  .docbtn.dpad.down .dm-arrow { transform: rotate(180deg); }
+  .docbtn.dpad.left .dm-arrow { transform: rotate(-90deg); }
+  .docbtn.dpad.right .dm-arrow { transform: rotate(90deg); }
+  .docbtn.dpad:active { color: #d8a630; }
+  /* OK, the red square; START, the round yellow button; Hold green and Whip red, the two big rounds; the white card. */
+  .docbtn.ok { border-radius: 10px; background: linear-gradient(180deg, #e0464a, #a51d22); }
+  .docbtn.start { border-radius: 50%; background: linear-gradient(180deg, #f6d658, #d8a630); color: #2b2310; }
+  .docbtn.start .dm-txt { font-size: 12px; }
+  .docbtn.hold { border-radius: 50%; background: linear-gradient(180deg, #3cc06a, #1d7a3f); }
+  .docbtn.whip { border-radius: 50%; background: linear-gradient(180deg, #f05a5a, #a81f1f); }
+  .docbtn.card { border-radius: 10px; background: linear-gradient(180deg, #f4f7f9, #c9d2d8); color: #0e6b72; }
+  /* CLASSIC skin: flat translucent rounded caps with the word, gold on press, Whip red and Hold green. */
+  .docpad.classic .docbtn { border: 0; border-radius: 12px; background: rgba(28, 36, 44, 0.65); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); color: #fff; }
+  .docpad.classic .docbtn:active { background: rgba(216, 166, 48, 0.9); color: #1a1408; filter: none; }
+  .docpad.classic .docbtn.dpad { filter: none; }
+  .docpad.classic .docbtn.dpad .dm-arrow { width: 52%; height: 52%; }
+  .docpad.classic .docbtn.dpad .dm-arrow polygon { stroke: none; }
+  .docpad.classic .docbtn.whip { background: rgba(168, 31, 31, 0.92); }
+  .docpad.classic .docbtn.whip:active { background: rgba(240, 90, 90, 0.95); color: #1a1408; }
+  .docpad.classic .docbtn.hold { background: rgba(29, 122, 63, 0.92); }
+  .docpad.classic .docbtn.hold:active { background: rgba(88, 210, 130, 0.95); color: #10240f; }
+  .docpad.classic .docbtn .dm-word { font-size: 17px; letter-spacing: 1px; }
+  .docpad.classic .docbtn .dm-word:lang(ja) { font-size: 18px; letter-spacing: 0; }
+  .docpad.classic .docbtn .dm-txt { font-size: 14px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
+  /* Arrange mode: the buttons are drag handles and press nothing. */
+  .docpad.arranging .docbtn { cursor: grab; filter: saturate(0.75); outline: 2px dashed rgba(216, 166, 48, 0.9); outline-offset: 3px; }
+  .docpad.arranging .docbtn.lifted { cursor: grabbing; filter: none; z-index: 2; transform: translate(-50%, -50%) scale(1.14); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6); outline-color: #d8a630; }
+  .docpad.arranging .docbtn:active { transform: translate(-50%, -50%) scale(1.06); }
+  .docpad.arranging .docbtn.lifted:active { transform: translate(-50%, -50%) scale(1.14); }
+  .docpad .docbtn.selected { outline: 3px solid #d8a630; outline-offset: 3px; box-shadow: 0 0 0 9px rgba(0, 0, 0, 0.7); z-index: 2; }
+  @media (prefers-reduced-motion: reduce) { .docbtn { transition: none; } }
+  /* The arrange panel sits under the header, over the picture: while arranging nobody is watching a race. */
+  .padarrange {
+    position: fixed; z-index: 6; left: 50%; transform: translateX(-50%); top: 14px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 16px; border-radius: 12px;
+    width: min(92vw, 420px); box-sizing: border-box; text-align: center; color: #eee;
+    border: 1px solid #444; background: rgba(12, 16, 22, 0.92); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
+  }
+  .padarrange small { color: #aaa; }
+  .padarrange button { font: inherit; color: #eee; background: #2a2a2a; border: 1px solid #444; border-radius: 8px; cursor: pointer; }
+  .padarrange-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+  .padarrange-row button { padding: 7px 14px; font-size: 13px; font-weight: 600; }
+  .padarrange .pa-done { border: 0; background: #d8a630; color: #1a1408; }
+  .padstyle, .padsize { display: flex; align-items: center; gap: 8px; margin-top: 2px; width: 100%; }
+  .padstyle-seg { display: flex; margin-left: auto; border: 1px solid #444; border-radius: 8px; overflow: hidden; }
+  .padarrange .padstyle-opt { padding: 6px 12px; font-size: 12px; font-weight: 600; border: 0; border-radius: 0; color: #bbb; }
+  .padarrange .padstyle-opt + .padstyle-opt { border-left: 1px solid #444; }
+  .padarrange .padstyle-opt.on { background: #d8a630; color: #1a1408; }
+  .padsize-lbl { font-size: 12px; color: #bbb; white-space: nowrap; }
+  .padsize input[type="range"] { flex: 1 1 auto; min-width: 90px; accent-color: #d8a630; cursor: pointer; }
+  .padarrange .padsize-step { flex: 0 0 auto; width: 30px; height: 30px; padding: 0; font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+  .padarrange .padsize-step:disabled { opacity: 0.4; cursor: default; }
+  .padsize-val { flex: 0 0 auto; min-width: 42px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .padarrange .padsize-all { flex: 0 0 auto; padding: 5px 9px; font-size: 11px; font-weight: 600; color: #bbb; }
+  .padarrange .padsize-all[hidden] { display: none; }
+  @media (max-width: 480px) {
+    .padsize { flex-wrap: wrap; row-gap: 4px; }
+    .padsize .padsize-lbl { flex: 0 0 calc(100% - 100px); text-align: left; overflow: hidden; text-overflow: ellipsis; }
+    .padsize:not(.has-extra) .padsize-lbl { flex-basis: 100%; }
+    .padstyle-seg { flex-shrink: 0; }
+    .padarrange .padsize-all { margin-left: auto; }
+    .padsize input[type="range"] { flex: 1 1 60px; min-width: 60px; }
+    .docbtn .dm-txt { font-size: 13px; }
+  }
+  /* Keyboard users see where they are (a mouse or a finger does not draw this). */
+  button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  /* The safe area, for the page to read (room-seat-phone.js readInsets): the notch, the corners, the home bar. */
+  #safe-probe { position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+  #menu-btn, #bar-msg, #bar-leave, #menu-close, #menu-hint { display: none; }
+
+  /* ---- THE TOUCH LAYOUT (docs/seat-phone-layout.md): the room seat on a phone or a tablet. mp-seat.js sets
+     body.touch (and html.touch) with land or port, and writes the rectangles room-seat-layout.js worked out as
+     variables on #stage (px, viewport coordinates, all inside the safe area). A desktop never gets the class, so
+     nothing above changes there. The page is exactly the dynamic viewport and never scrolls; the browser's own
+     gestures are kept off the play area only (touch-action here, room-seat-phone.js guardPlayArea for the rest). */
+  html.touch, body.touch { height: 100vh; height: 100dvh; overflow: hidden; overscroll-behavior: none; }
+  body.touch { position: fixed; left: 0; top: 0; width: 100%; font-size: 16px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body.touch #stage { position: fixed; left: 0; top: 0; width: 100%; height: 100vh; height: 100dvh; margin: 0; display: block;
+    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  body.touch #main { position: absolute; left: var(--main-x); top: var(--main-y); width: var(--main-w); height: var(--main-h); aspect-ratio: auto; }
+  body.touch #stage #screen { position: absolute; left: var(--screen-x); top: var(--screen-y); width: var(--screen-w); height: var(--screen-h); min-width: 0; margin: 0; aspect-ratio: auto; }
+  body.touch #status { display: none; }
+  body.touch #notice { position: fixed; z-index: 9; left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); top: calc(env(safe-area-inset-top, 0px) + 56px); margin: 0; font-size: 16px; }
+  /* The bar: Menu, the status line, Leave. Upright they are a row across the top; sideways only Menu stays, in the
+     top left corner, and the status line is a strip over the first picture while the player is not racing. */
+  body.touch #menu-btn, body.touch #bar-leave { display: flex; position: absolute; z-index: 7; box-sizing: border-box; align-items: center; justify-content: center; padding: 0;
+    font: 600 16px system-ui, sans-serif; color: #ffffff; background: #333333; border: 1px solid #555555; border-radius: 8px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; cursor: pointer; }
+  body.touch #menu-btn { left: var(--menu-x); top: var(--menu-y); width: var(--menu-w); height: var(--menu-h); }
+  body.touch #menu-btn i { display: block; width: 22px; height: 2px; background: #ffffff; box-shadow: 0 7px 0 #ffffff, 0 -7px 0 #ffffff; }
+  body.touch #bar-leave { left: var(--leave-x); top: var(--leave-y); width: var(--leave-w); height: var(--leave-h); }
+  body.touch.land #bar-leave { display: none; }
+  body.touch #bar-msg { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; position: absolute; z-index: 3; box-sizing: border-box;
+    left: var(--msg-x); top: var(--msg-y); width: var(--msg-w); max-height: var(--msg-h); padding: 4px 2px 0; overflow: hidden; font-size: 16px; line-height: 20px; color: #f2f0e8;
+    touch-action: manipulation; -webkit-user-select: text; user-select: text; }
+  /* Sideways the status line is a strip of its own beside the main screen (room-seat-layout.js msg: whole lines of
+     20 px), over neither picture and over no button, so it stays while the player races. */
+  body.touch.land #bar-msg { display: block; z-index: 3; height: auto; max-height: var(--msg-h); padding: 4px 8px; line-height: 20px; white-space: normal; overflow-wrap: anywhere; text-align: left; background: rgba(0, 0, 0, 0.8); border-radius: 6px; pointer-events: none; }
+  body.touch.land #bar-msg:empty { display: none; }
+  /* Sideways a tap on the main screen swaps which picture is the large one (mp-seat.js; room-seat-layout.js large). */
+  body.touch.land #main { cursor: pointer; touch-action: manipulation; }
+  /* The waiting card: over the player's own screen upright; sideways over the whole band under the main screen, the
+     buttons included (they do nothing while the player waits). It takes the touches that land on it. */
+  body.touch #wait { z-index: 6; pointer-events: auto; left: var(--wait-x); top: var(--wait-y); width: var(--wait-w); height: var(--wait-h); padding: 10px 14px; gap: 8px; overflow: hidden; }
+  body.touch #files-ask { z-index: 6; pointer-events: auto; touch-action: pan-y; -webkit-user-select: text; user-select: text; left: var(--wait-x); top: var(--wait-y); width: var(--wait-w); height: var(--wait-h); padding: 10px 14px; }
+  body.touch #files-in { gap: 8px; }
+  body.touch #files-ask h2 { font-size: 20px; }
+  body.touch #files-ask p { font-size: 16px; line-height: 1.3; }
+  body.touch.land #files-in { max-width: none; }
+  body.touch #wait-title { font-size: 18px; color: #f2f0e8; }
+  body.touch #wait-text { font-size: 16px; line-height: 1.3; color: #d6d2c4; }
+  body.touch #wait-time { font-size: 16px; color: #b8b5ac; }
+  body.touch #sound-ask { z-index: 8; left: var(--ask-x); top: var(--ask-y); width: var(--ask-w); min-width: 0; min-height: var(--ask-h); transform: none; }
+  /* The menu: the header's own controls, as a sheet over the page, opened by Menu. Every control is at least 48 px
+     high with 16 px text; the sliders are as wide as the sheet. The browser's own zoom and scroll work here. */
+  body.touch header { display: none; }
+  body.touch.menu-open header { display: flex; position: fixed; z-index: 20; left: 0; top: 0; width: 100%; height: 100vh; height: 100dvh; box-sizing: border-box;
+    flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 10px; overflow: auto; overscroll-behavior: contain; touch-action: pan-y pinch-zoom;
+    padding: max(12px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    background: #1d1d1d; color: #eeeeee; font-size: 16px; }
+  body.touch.land.menu-open header { display: grid; grid-template-columns: 1fr 1fr; align-content: start; align-items: center; }
+  body.touch header > * { flex: 0 0 auto; }
+  body.touch header button { box-sizing: border-box; min-height: 48px; padding: 0 14px; font: 600 16px system-ui, sans-serif; text-align: left; color: #ffffff; background: #333333; border: 1px solid #555555; border-radius: 8px; touch-action: manipulation; }
+  body.touch header button:disabled { opacity: 0.5; }
+  body.touch header button[hidden], body.touch header input[hidden] { display: none; }
+  body.touch header #sound.attn, body.touch header #main-sound.attn, body.touch #menu-close { color: #1a1408; background: #d8a630; border-color: #d8a630; }
+  body.touch header input[type="range"], body.touch header #sound-level, body.touch header #main-level { box-sizing: border-box; width: 100%; height: 48px; margin: 0; touch-action: pan-y; }
+  body.touch header label { display: flex; flex-direction: column; gap: 6px; }
+  /* A sound button and its level share one row of the sheet: the button at its own width, the level the rest. */
+  body.touch header .lvl { display: flex; align-items: center; gap: 10px; white-space: normal; min-width: 0; }
+  body.touch header .lvl:not(:has(> :not([hidden]))) { display: none; }
+  body.touch header .lvl > button { flex: 0 0 auto; min-width: 7.5em; }
+  body.touch header .lvl > input[type="range"] { flex: 1 1 0; width: auto; min-width: 0; }
+  body.touch header input[type="file"] { min-height: 48px; font-size: 16px; color: #eeeeee; }
+  body.touch #menu-close { display: block; order: -2; text-align: center; }
+  body.touch #msg { order: -1; padding: 4px 0; font-size: 16px; line-height: 1.3; }
+  body.touch.land #menu-close, body.touch.land #msg, body.touch.land #menu-hint { grid-column: 1 / -1; }
+  body.touch #menu-hint { display: block; padding: 4px 0; font-size: 16px; line-height: 1.3; color: #c8c8c8; }
+  /* The page's own panels, at a size a finger and an eye can use. */
+  body.touch .seat-dlg p { font-size: 16px; }
+  body.touch .seat-dlg button, body.touch .cm-modal button { min-height: 48px; padding: 0 16px; font-size: 16px; touch-action: manipulation; }
+  /* The horse chooser on a phone: inside the safe area and the dynamic viewport, every choice 48 px or more with
+     16 px text, the list scrolling under a finger (the browser's own scroll and zoom work here). */
+  body.touch #horse-ask { padding: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); box-sizing: border-box; height: 100vh; height: 100dvh; }
+  body.touch #horse-ask > div { width: min(100%, 480px); max-width: none; max-height: 100%; padding: 12px; touch-action: pan-y pinch-zoom; }
+  body.touch #horse-list { min-height: 56px; touch-action: pan-y pinch-zoom; }
+  body.touch #horse-ask .hc-row { min-height: 48px; padding: 6px 14px; font-size: 16px; }
+  body.touch #horse-ask .hc-note, body.touch #horse-ask p { font-size: 16px; }
+  body.touch #horse-keep { min-height: 48px; }
+  body.touch #horse-leave { min-height: 48px; }
+  body.touch.land #horse-acts { flex-direction: row; }
+  body.touch.land #horse-acts > button { flex: 1 1 0; min-width: 0; }
+  /* Report a problem on a phone: inside the safe area, every control 48 px or more with 16 px text (16 px in the
+     text field also keeps iPhone Safari from zooming the page when it is touched). The field is never focused by
+     the page: the keyboard comes up only if the player touches it, and Send works without it. */
+  body.touch #report-ask { padding: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); box-sizing: border-box; height: 100vh; height: 100dvh; align-items: flex-start; }
+  body.touch #report-ask > div { width: min(100%, 480px); max-width: none; max-height: 100%; padding: 12px; touch-action: pan-y pinch-zoom; }
+  body.touch #report-ask p, body.touch #report-note-label { font-size: 16px; }
+  body.touch #report-note { min-height: 48px; font-size: 16px; }
+  body.touch #report-send, body.touch #report-cancel { min-height: 48px; flex: 1 1 120px; }
+  body.touch .cm-hint, body.touch .cm-overlay small, body.touch .cm-act span { color: #c8c8c8; }
+  body.touch .padarrange { font-size: 16px; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+  body.touch .padarrange small { color: #c8c8c8; font-size: 16px; }
+  body.touch .padarrange-row button, body.touch .padarrange .padstyle-opt, body.touch .padarrange .padsize-all { min-height: 48px; padding: 0 14px; font-size: 16px; }
+  body.touch .padarrange .padsize-step { width: 48px; height: 48px; }
+  body.touch .padsize-lbl, body.touch .padsize-val { font-size: 16px; color: #c8c8c8; }
+  body.touch .padsize input[type="range"] { height: 48px; }
+  /* THE STREAMED SEAT's own: the player's own picture is the room's video (the same box as the browser seat's board). */
+  #screen { object-fit: contain; }
+  #stat { margin: 6px 12px; white-space: pre-wrap; font: 11px ui-monospace, monospace; color: #9a9; }
+  body.touch #stat, #stat:empty { display: none; }
+  /* Adjust layout (the cabinet seat's, SeatPlayer.tsx): each picture moved and sized by the member, saved per device. */
+  #main { transform: translate(var(--main-mx, 0px), var(--main-my, 0px)) scale(var(--main-ms, 1)); transform-origin: center; }
+  #screen { transform: translate(var(--screen-mx, 0px), var(--screen-my, 0px)) scale(var(--screen-ms, 1)); transform-origin: center; }
+  #adjpanel { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 50; background: rgba(12,16,24,.94); color: #fff; border: 1px solid #d8a630; border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; font: 14px/1.3 system-ui, sans-serif; max-width: min(94vw, 30rem); }
+  #adjpanel[hidden] { display: none; }
+  #adjpanel .adjrow { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  #adjpanel button { min-width: 44px; min-height: 44px; font: inherit; }
+  #adjpanel .adjtab.on, #adjpanel .adjdone { background: #d8a630; color: #1a1408; border-color: #d8a630; }
+  #note-text { box-sizing: border-box; width: 100%; font: inherit; min-height: 4.5em; }
+</style>
+</head>
+<body>
+<header id="seat-menu">
+  <button id="menu-close" type="button">Close menu</button>
+  <button id="leave">Leave seat</button>
+  <button id="controls" hidden title="Customize your keys and controller">Controls</button>
+  <button id="pad" hidden aria-pressed="false" title="Show or hide the on-screen buttons">Show buttons</button>
+  <button id="pad-arrange" hidden title="Move, size and fade the on-screen buttons">Arrange buttons</button>
+  <button id="fullscreen" hidden title="Full screen (F)">Full screen</button>
+  <button id="refresh" hidden title="Try this first if a picture is black or frozen: you keep your seat">Refresh screens</button>
+  <button id="adjust" hidden aria-pressed="false" title="Move and size the pictures to fit your screen">Adjust layout</button>
+  <button id="board-out" hidden aria-pressed="false" title="Show the main screen in its own window, for another screen">Board to 2nd screen</button>
+  <span class="lvl">
+  <button id="sound" hidden aria-pressed="true" title="Sound is on: press to mute">Sound: on</button>
+  <input id="sound-level" hidden type="range" min="0" max="100" step="1" value="100" aria-label="Seat sound volume" title="Seat sound volume">
+  </span>
+  <span class="lvl">
+  <button id="main-sound" hidden aria-pressed="true" title="The main screen sound is on: press to mute">Main: on</button>
+  <input id="main-level" hidden type="range" min="0" max="100" step="1" value="80" aria-label="Main screen sound volume" title="Main screen sound volume">
+  </span>
+  <button id="change-horse" hidden title="Change to another of your horses without leaving the seat">Change horse</button>
+  <button id="phone-link" hidden title="Pick your horse on your phone: scan the code, then tap a horse">Phone link</button>
+  <button id="note" hidden title="Add a note to this horse's Career Log">Career note</button>
+  <button id="report" hidden title="Send a snapshot of this seat to the staff">Report a problem</button>
+  <button id="lowdata" hidden aria-pressed="false" title="Low data: the main screen is not shown, so the seat uses less data">Low data: off</button>
+  <button id="haptic" hidden aria-pressed="true" title="A short buzz each time Whip or Hold is pressed">Buzz on Whip and Hold: on</button>
+  <span id="msg">Starting...</span>
+  <span id="menu-hint">Hold the phone upright for the largest pictures, or sideways for the buttons under both thumbs. Sideways, tap the main screen to make it the large picture, and again to put your own screen back.</span>
+</header>
+<div id="safe-probe" aria-hidden="true"></div>
+<div id="adjpanel" hidden role="dialog" aria-label="Adjust layout">
+  <div class="adjhint">Adjust your view: pick a picture, then move or resize it. Saved on this device.</div>
+  <div class="adjrow"><button type="button" class="adjtab on" data-view="main">Main</button><button type="button" class="adjtab" data-view="screen">Seat</button></div>
+  <div class="adjrow"><button type="button" data-move="0,-1,0" aria-label="Up">&#9650;</button><button type="button" data-move="-1,0,0" aria-label="Left">&#9664;</button><button type="button" data-move="1,0,0" aria-label="Right">&#9654;</button><button type="button" data-move="0,1,0" aria-label="Down">&#9660;</button><button type="button" data-move="0,0,-1">Smaller</button><button type="button" data-move="0,0,1">Larger</button></div>
+  <div class="adjrow"><button type="button" id="adj-reset">Reset all</button><button type="button" id="adj-done" class="adjdone">Done</button></div>
+</div>
+<div id="notice" hidden role="status"></div>
+<div id="stage"><video id="main" hidden muted autoplay playsinline aria-label="Main screen"></video><video id="screen" autoplay muted playsinline aria-label="Your station"></video><button id="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="seat-menu"><i></i></button><div id="bar-msg" role="status"></div><button id="bar-leave" type="button">Leave</button><audio id="main-audio" playsinline aria-label="Main screen sound"></audio><audio id="seat-audio" playsinline aria-label="Your station's sound"></audio><button id="sound-ask" type="button" hidden title="Your browser plays sound only after you touch the page: tap here">Tap for sound</button></div>
+<div id="leave-confirm" class="seat-dlg" hidden role="dialog" aria-modal="true" aria-labelledby="leave-q"><div>
+  <p id="leave-q">Leave this seat? Your card is saved before you go.</p>
+  <button id="leave-yes" class="go">Leave</button> <button id="leave-no">Stay</button>
+</div></div>
+<div id="horse-ask" class="seat-dlg" hidden role="dialog" aria-modal="true" aria-labelledby="horse-q"><div>
+  <h2 id="horse-q">Which horse next?</h2>
+  <p id="horse-lead" hidden></p>
+  <div id="horse-list" role="group" aria-labelledby="horse-q"></div>
+  <p id="horse-foot" hidden></p>
+  <p id="horse-status" role="status" aria-live="polite" hidden></p>
+  <div id="horse-acts"><button id="horse-keep" type="button">Keep this horse</button><button id="horse-leave" type="button">Leave seat</button></div>
+</div></div>
+<div id="report-ask" class="seat-dlg" hidden role="dialog" aria-modal="true" aria-labelledby="report-q"><div>
+  <h2 id="report-q">Report a problem</h2>
+  <p id="report-lead">This sends the staff a picture of your game screen, this seat's connection figures and its recent log.</p>
+  <label id="report-note-label" for="report-note">What went wrong? (optional)</label>
+  <input id="report-note" type="text" maxlength="200" autocomplete="off" autocapitalize="sentences" enterkeyhint="send">
+  <p id="report-status" role="status" aria-live="polite" hidden></p>
+  <div id="report-row"><button id="report-send" type="button">Send</button> <button id="report-cancel" type="button">Cancel</button></div>
+</div></div>
+<div id="note-ask" class="seat-dlg" hidden role="dialog" aria-modal="true" aria-labelledby="note-q"><div>
+  <h2 id="note-q">Career note</h2>
+  <label id="note-label" for="note-text">A note for this horse's Career Log</label>
+  <textarea id="note-text" rows="3" maxlength="500" autocomplete="off" autocapitalize="sentences"></textarea>
+  <p id="note-status" role="status" aria-live="polite" hidden></p>
+  <div class="note-row"><button id="note-save" type="button">Save</button> <button id="note-close" type="button">Close</button></div>
+</div></div>
+<div id="phone-ask" class="seat-dlg" hidden role="dialog" aria-modal="true" aria-labelledby="phone-q"><div>
+  <h2 id="phone-q">Phone link</h2>
+  <p id="phone-lead">Scan this with your phone and tap a horse in your stable. This seat changes to it.</p>
+  <iframe id="phone-qr" title="Phone link code" hidden style="display:block;width:224px;height:260px;margin:0 auto 10px;border:0;background:#ffffff"></iframe>
+  <p id="phone-status" role="status" aria-live="polite" hidden></p>
+  <div class="note-row"><button id="phone-close" type="button">Close</button></div>
+</div></div>
+<pre id="stat"></pre>
+<script type="module" src="src/mp-stream-seat.js"></script>
+</body>
+</html>

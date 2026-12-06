@@ -293,6 +293,13 @@ export const SEAT_NETLOST_REASON = 'netlost';
 // (doc-arcade lib/roomSeatHandoff SEAT_END_NOTE_TEXT.seat_netlost).
 export const SEAT_NETLOST_TEXT = 'Your game lost its connection to the race and sat out a race, so your seat was freed for other players. Your horse is unchanged. You will go back to the lobby in a moment and can join again.';
 export const SEAT_NETLOST_NOTE = 'seat_netlost';
+// THE STREAMED SEAT KILL SWITCH (doc-ops #1481, PLAN 9.3; the room server's stream-switch.mjs): when streamed seats
+// are switched off, every streamed seat is ended as the operator ends one (markRoomEnd why operator_end: no fault, no
+// race charged, the lease closes server_closed), and told these words if its page named the reason in its hello (any
+// other is told the operator's). Wording approved by John R Reeves III, MHA, 2026-12-05.
+export const SEAT_STREAM_OFF_REASON = 'stream_off';
+export const SEAT_STREAM_OFF_TEXT = 'Streamed seats are closed for now. Your horse is as it was after its last saved race.';
+export const SEAT_STREAM_OFF_NOTE = 'stream_off';
 // What a seat page does with an eject reason of this kind: { note, text } or null (any other reason).
 export function roomEndOfSeat(reason) {
   if (reason === SEAT_SLOW_REASON) return { note: SEAT_SLOW_NOTE, text: SEAT_SLOW_TEXT };
@@ -301,6 +308,7 @@ export function roomEndOfSeat(reason) {
   if (reason === SEAT_FIELD_REASON) return { note: SEAT_FIELD_NOTE, text: SEAT_FIELD_TEXT };
   if (reason === SEAT_IDLE_REASON) return { note: SEAT_IDLE_NOTE, text: SEAT_IDLE_TEXT };
   if (reason === SEAT_NETLOST_REASON) return { note: SEAT_NETLOST_NOTE, text: SEAT_NETLOST_TEXT };
+  if (reason === SEAT_STREAM_OFF_REASON) return { note: SEAT_STREAM_OFF_NOTE, text: SEAT_STREAM_OFF_TEXT };
   return null;
 }
 // WHICH SEAT PAGES KNOW A REASON. A seat page from before the field fault takes an eject reason it does not know as
@@ -310,7 +318,7 @@ export function roomEndOfSeat(reason) {
 // room's link worker passes them on cleaned (seatEndReasons), and the room page keeps them with the seat (mp-room.js
 // s.seatEnds). The room sends SEAT_FIELD_REASON only to a seat that named it; any other seat (an older page names
 // none) is told the restart, whose words every seat page has (fieldEndReason). MP_BUILD does not change for this.
-export const SEAT_END_REASONS = Object.freeze([ROOM_RESTART_REASON, SEAT_SLOW_REASON, SEAT_OPERATOR_REASON, SEAT_FIELD_REASON, SEAT_IDLE_REASON, SEAT_NETLOST_REASON]);
+export const SEAT_END_REASONS = Object.freeze([ROOM_RESTART_REASON, SEAT_SLOW_REASON, SEAT_OPERATOR_REASON, SEAT_FIELD_REASON, SEAT_IDLE_REASON, SEAT_NETLOST_REASON, SEAT_STREAM_OFF_REASON]);
 // A hello's list as it came over the link, cleaned: at most SEAT_END_REASONS_MAX names, each as an eject reason goes
 // (here lower case letters and underscores, at most 40), no repeats. Anything else is none.
 export const SEAT_END_REASONS_MAX = 16;
@@ -332,6 +340,10 @@ export function idleEndKnown(ends) {
 // May the room free this seat because its game lost the network? The same rule: only a seat whose hello named it.
 export function netlostEndKnown(ends) {
   return Array.isArray(ends) && ends.includes(SEAT_NETLOST_REASON);
+}
+// The reason the kill switch's end is told with: its own to a seat whose hello named it, else the operator's.
+export function streamOffReason(ends) {
+  return Array.isArray(ends) && ends.includes(SEAT_STREAM_OFF_REASON) ? SEAT_STREAM_OFF_REASON : SEAT_OPERATOR_REASON;
 }
 // The room waits this long between telling a seat and ending its link, so the words arrive and the seat's own
 // close and saves go first.
