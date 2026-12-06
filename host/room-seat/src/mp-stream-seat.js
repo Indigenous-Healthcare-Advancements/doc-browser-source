@@ -38,7 +38,7 @@ import { REQUEST_TIMEOUT_MS as SAVE_REQUEST_MS } from './room-save-queue.js';
 import { giveBackRefusedSeat, createSeatCalls } from './room-seat-net.js';
 import { leaseView } from './room-lease-session.js';
 import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, cardOutChooser } from './room-seat-swap.js';
-import { chooserView, createHorseChooser } from './room-seat-chooser.js';
+import { chooserView, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
 import { createStreamLobby, createStreamLeaseChain, streamSeatMetas, streamEndNote, LINK_LOST_RE, NEW_HORSE_WORDS, LEAVE_DRAIN_MS } from './stream-seat-lobby.js';
 import { roomSeatIntake, isReload, handoffIceServers, mainViewIceServers, ROOM_SEAT_HANDOFF_KEY, wayBackWords, serverNow } from './room-seat-handoff.js';
 import { createPublicPolicy } from './mp-public.js';
@@ -995,6 +995,8 @@ Object.assign(window.stream, {
 // The cabinet page's side of the facade (see the head of this file).
 if (facadeOn) {
   window.stream.facade = {
+    // The cabinet page's answer to the horse list it was sent (createFacadeChooser): a row's key, 'keep' or 'leave-seat'.
+    chooseHorse: (key) => (chooser && typeof chooser.choose === 'function' ? chooser.choose(String(key)) : 'no chooser'),
     // REFRESH (2026-12-06, John R Reeves III, MHA, the "broadcast reset"): the seat's own picture and sound (its link
     // to the room, made again as the page does by itself when the picture stops: the room keeps the station for the
     // resume, so the seat, the card and the race are untouched) and the room's main screen. 'ok' or why not.
@@ -1835,13 +1837,18 @@ function startChangeHorse() {
   if (!handoff || !changeBtn) return;
   try {
     seatCalls = createSeatCalls({ handoff });
-    chooser = createHorseChooser({
-      doc: document, root: document.getElementById('horse-ask'), onPick: (p) => { changeTo(p); },
+    // Under the cabinet seat page the list is drawn there, with each horse's card facts (room-seat-chooser.js
+    // createFacadeChooser): the same calls, the same holds.
+    const chooserCalls = {
+      onPick: (p) => { changeTo(p); },
       onKeep: chooserKeep,
       onLeave: chooserKeep,
       onLeaveSeat: () => { chooserLeaveSeat(); },
       onOpen: () => { if (seatInput) seatInput.hold('chooser', true); }, onClose: () => { if (seatInput) seatInput.unholdWhenIdle('chooser'); },
-    });
+    };
+    chooser = facadeOn
+      ? createFacadeChooser({ tell: (v) => facadeTell('chooser', { view: v }), ...chooserCalls })
+      : createHorseChooser({ doc: document, root: document.getElementById('horse-ask'), ...chooserCalls });
   } catch (err) {
     chooser = null; seatCalls = null;
     notePage(`horse chooser not started (${String(err && err.message ? err.message : err).slice(0, 60)})`);

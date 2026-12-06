@@ -68,7 +68,7 @@ import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-sea
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
 import { createLeaseSessions, leaseView } from './room-lease-session.js';
 import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, cardOutChooser } from './room-seat-swap.js';
-import { chooserView, createHorseChooser } from './room-seat-chooser.js';
+import { chooserView, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
 import { createSeatCalls, giveBackRefusedSeat } from './room-seat-net.js';
 import { checkGameFiles, gameRefusalText, gameCheckWanted } from './game-check.js';
 import { createCareLog, createCareOutbox } from './care-recorder.js';
@@ -2618,10 +2618,15 @@ leaveBtn.addEventListener('click', askLeave);
 if (roomSeat && handoff && changeBtn) {
   try {
     seatCalls = createSeatCalls({ handoff });
-    chooser = createHorseChooser({
-      doc: document, root: document.getElementById('horse-ask'), onPick: (p) => { changeTo(p); }, onKeep: chooserKeep, onLeave: chooserLeave, onLeaveSeat: () => { chooserLeaveSeat(); },
+    // Under the cabinet seat page the list is drawn there, with each horse's card facts (room-seat-chooser.js
+    // createFacadeChooser): the same calls, the same holds.
+    const chooserCalls = {
+      onPick: (p) => { changeTo(p); }, onKeep: chooserKeep, onLeave: chooserLeave, onLeaveSeat: () => { chooserLeaveSeat(); },
       onOpen: () => { if (seatInput) seatInput.hold('chooser', true); }, onClose: () => { if (seatInput) seatInput.unholdWhenIdle('chooser'); },
-    });
+    };
+    chooser = facadeOn
+      ? createFacadeChooser({ tell: (v) => facadeTell('chooser', { view: v }), ...chooserCalls })
+      : createHorseChooser({ doc: document, root: document.getElementById('horse-ask'), ...chooserCalls });
   } catch (err) {
     chooser = null;
     notePageError(`horse chooser not started (${String(err && err.message ? err.message : err).slice(0, 60)})`);
@@ -3006,6 +3011,8 @@ if (facadeOn) {
   const promptOpen = () => (typeof filesAskUp === 'function' && filesAskUp()) || (!!filesBox && !filesBox.hidden) || dlgs.some((d) => !d.hidden && d.id !== 'leave-confirm');
   const sound = () => (seatAudio ? seatAudio.state() : null);
   window.seat.facade = {
+    // The cabinet page's answer to the horse list it was sent (createFacadeChooser): a row's key, 'keep' or 'leave-seat'.
+    chooseHorse: (key) => (chooser && typeof chooser.choose === 'function' ? chooser.choose(String(key)) : 'no chooser'),
     // REFRESH (2026-12-06, John R Reeves III, MHA, the "broadcast reset"): the room's main screen and its sound are made
     // again. The game runs on this page, so the seat, the card and the race are untouched. 'ok' or why not.
     refreshMedia() {
