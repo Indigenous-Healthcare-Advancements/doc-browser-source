@@ -13,6 +13,12 @@
 //   - comes back on a dropped link with its resume key (the room holds the station for resumeMs).
 // Phase A keeps its unsaved writes in memory only (Phase B: room-stash.js and room-save-queue.js, as the local seat).
 // window.stream: the state and the lab's controls (press, hold, dropLink, leave, holdSaves, probe).
+// THE CABINET FACADE (2026-12-06, John R Reeves III, MHA: a streamed seat must look and feel exactly like a server
+// cabinet's seat): with ?facade=1 inside a same-origin frame, this page runs out of sight under the lobby's cabinet
+// seat page (doc-arcade SeatPlayer). It shows none of its own screen; the cabinet page reads the seat's picture and
+// sound (window.stream.facade.tracks()), sends the cabinet's actions (facade.key), and hears this page through
+// postMessage ({ src: FACADE_SRC, kind: 'say' | 'phase' | 'media' | 'prompt' | 'end', ... }). Its dialogs (change
+// horse, the card prompts) are the only parts it shows, when the cabinet page lifts the frame for them.
 // Nothing ROM-derived; card bytes pass through and are never logged.
 
 import { T, MP_BUILD, encodeMessage, decodeHeader, bodyOf, utf8, fromUtf8, peekTicket } from './mp-wire.js';
@@ -20,7 +26,7 @@ import { pageAllowlist } from './mp-lan.js';
 import { openSignal, createPeerLink } from './mp-rtc.js';
 import { createPressSender, encodePress, decodeStreamWrite, MARK_BITS, MARK_SIZE, MARK_Y, STREAM_W, STREAM_H } from './mp-stream-input.js';
 import { PLAYER_BLOCKED, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_ID_JOYPAD_MASK } from './input-map.js';
-import { createRoomSeatInput } from './room-seat-input.js';
+import { createRoomSeatInput, SEAT_ACTION_IDS } from './room-seat-input.js';
 import { createControlsPanel } from './room-seat-controls.js';
 import { createMainView, mainWhepUrl, mainViewSupported } from './room-main-view.js';
 import { createRoomSeatPad, padLangFor } from './room-seat-pad.js';
@@ -40,6 +46,16 @@ import { openStash } from './room-stash.js';
 import { createSeatLog, newReportId, seatState, deviceFacts, buildSeatReport, capturePicture, createReportSender, createReportSheet, reportCopy } from './room-seat-report.js';
 
 const q = new URLSearchParams(location.search);
+const FACADE_SRC = 'doc-stream-facade';
+const facadeOn = (() => {
+  if (q.get('facade') !== '1') return false;
+  try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; }
+})();
+function facadeTell(kind, extra = {}) {
+  if (!facadeOn) return;
+  try { window.parent.postMessage({ src: FACADE_SRC, kind, ...extra }, location.origin); } catch { /* parent gone */ }
+}
+if (facadeOn) document.documentElement.classList.add('facade');
 const frag = new URLSearchParams(location.hash.slice(1));
 // THE LOBBY'S PAGE (Phase B, stream-seat-lobby.js): served by the lobby's /room-stream with its metas, the seat comes
 // from the lobby's hand-off (as a browser seat's, room-seat-handoff.js) and its card goes through the real lease and
@@ -76,7 +92,7 @@ const statEl = document.getElementById('stat');
 const video = document.getElementById('screen');
 // The page's own log (room-seat-report.js createSeatLog, bounded): every line the member is shown, for Report a problem.
 const seatLog = createSeatLog();
-const say = (t) => { msg.textContent = t; seatLog.add('say', t); };
+const say = (t) => { msg.textContent = t; seatLog.add('say', t); facadeTell('say', { text: String(t), phase: state.phase }); };
 
 const BLOCKED = PLAYER_BLOCKED.reduce((m, id) => m | (1 << id), 0);
 const RETRY_REASONS = new Set(['busy', 'slot busy', 'no such room', 'slot not open']);
@@ -102,6 +118,9 @@ let saving = false;
 
 const sender = createPressSender();
 let labMask = 0;
+// The cabinet page's held actions (facade.key), as joypad bits (room-seat-input.js SEAT_ACTION_IDS, the same names).
+let facadeMask = 0;
+const facadeTracks = { video: null, audio: null };
 // THE PLAYER'S CONTROLS (2026-12-05, the browser seat's, ported as they are): room-seat-input.js holds the keys, the
 // controller and the on-screen buttons with the player's own stored mapping (doc_controls_v1, the cabinet seat's), and
 // every rule the browser seat has (Coin, Test and Service never; nothing sticks down on blur or hidden; named holds).
@@ -293,7 +312,9 @@ function connect() {
   try { if (sig) sig.close(); } catch { /* gone */ }
   const mySig = openSignal(handoff ? handoff.signal_url : `${signalBase}?role=seat&room=${peek.tag}&slot=${peek.slot}`, allow);
   const myPeer = createPeerLink({ role: 'seat', allow, signal: (o) => mySig.send(o), port: ch.port1, slot: peek.slot,
-    media: { recv: ['video', 'audio'], onRecv: preferCodec, onTrack: (track) => { if (track.kind === 'audio') { seatSound.set(track); return; } video.srcObject = new MediaStream([track]); video.play().catch(() => {}); } } });
+    media: { recv: ['video', 'audio'], onRecv: preferCodec, onTrack: (track) => {
+      if (facadeOn) { facadeTracks[track.kind === 'audio' ? 'audio' : 'video'] = track; facadeTell('media', { track: track.kind }); return; }
+      if (track.kind === 'audio') { seatSound.set(track); return; } video.srcObject = new MediaStream([track]); video.play().catch(() => {}); } } });
   sig = mySig;
   peer = myPeer;
   let tries = 0;
@@ -325,7 +346,7 @@ function newHorseWrote() {
   const qs = lobby ? lobby.stats().queue : null;
   if (!state.roomEnd && !(qs && qs.stopped)) say(NEW_HORSE_WORDS.saving);
 }
-function heldNow() { if (newHorseHold) return 0; return (inputMask() | labMask) & ~BLOCKED; }
+function heldNow() { if (newHorseHold) return 0; return (inputMask() | labMask | facadeMask) & ~BLOCKED; }
 function inputChanged() { sender.set(heldNow()); if (sender.due()) sendPress(); }
 if (seatInput) seatInput.input.onChange(inputChanged);
 // The controller is read once a frame (room-seat-input.js), so the held mask is read here as often as it can change.
@@ -667,11 +688,12 @@ if (boardBtn && handoff && typeof window.open === 'function' && !touchLayoutWant
 
 let mainListening = false;
 function startMain() {
-  if (!handoff || !metas.expect || !mainVideo || !mainViewSupported() || mainView || lowData()) return;
+  // Under the cabinet page (facadeOn) the main screen is always on: its Low data is the cabinet page's own choice.
+  if (!handoff || !metas.expect || !mainVideo || !mainViewSupported() || mainView || (lowData() && !facadeOn)) return;
   const whep = mainWhepUrl(metas.expect.signalHost, handoff.room_tag);
   if (!whep) return;
   try {
-    mainView = createMainView({ video: mainVideo, whepUrl: whep, iceServers: () => mainViewIceServers(handoff, Date.now()), onAudio: (s) => { mainSound = s; if (seatAudio) seatAudio.setMain(s); } });
+    mainView = createMainView({ video: mainVideo, whepUrl: whep, iceServers: () => mainViewIceServers(handoff, Date.now()), onAudio: (s) => { mainSound = s; if (seatAudio) seatAudio.setMain(s); facadeTell('media', { track: 'main-audio' }); } });
     // On the other screen while the board is out (boardOut): this page keeps the stream, the window shows it.
     const out = !!(boardWin && !boardWin.closed);
     mainVideo.hidden = out;
@@ -939,6 +961,34 @@ Object.assign(window.stream, {
   holdSaves(on) { holdSaves = !!on; if (!holdSaves) saveLoop(); },
   dropLink(why = 'lab drop') { if (peer) peer.close(why); },
 });
+// The cabinet page's side of the facade (see the head of this file).
+if (facadeOn) {
+  window.stream.facade = {
+    // The seat's own picture and sound (its peer link), and the room's main screen with its sound (room-main-view.js).
+    tracks: () => ({ video: facadeTracks.video, audio: facadeTracks.audio, main: mainVideo ? mainVideo.srcObject || null : null, mainAudio: mainSound || null }),
+    // The cabinet seat page's input message, {type: 'keydown' | 'keyup', key: action}: the same nine actions.
+    key(type, action) {
+      const id = Object.prototype.hasOwnProperty.call(SEAT_ACTION_IDS, action) ? SEAT_ACTION_IDS[action] : null;
+      if (id === null) return false;
+      if (type === 'keydown') facadeMask |= 1 << id; else if (type === 'keyup') facadeMask &= ~(1 << id); else return false;
+      inputChanged();
+      return true;
+    },
+    releaseAll() { facadeMask = 0; inputChanged(); },
+    leave,
+    changeHorse: () => (typeof askChangeHorse === 'function' ? askChangeHorse() : null),
+    canChangeHorse: () => !!(document.getElementById('change-horse') && !document.getElementById('change-horse').hidden),
+    phase: () => state.phase,
+    say: () => (msg ? msg.textContent : ''),
+    promptOpen,
+  };
+  const dlgs = [...document.querySelectorAll('.seat-dlg')];
+  let wasOpen = false;
+  function promptOpen() { return dlgs.some((d) => !d.hidden && d.id !== 'leave-confirm'); }
+  const watch = new MutationObserver(() => { const o = promptOpen(); if (o !== wasOpen) { wasOpen = o; facadeTell('prompt', { open: o }); } });
+  for (const d of dlgs) watch.observe(d, { attributes: true, attributeFilter: ['hidden'] });
+  window.addEventListener('blur', () => { /* the cabinet page holds the keys; nothing here sticks down */ });
+}
 
 // ---- the picture's numbers, and the lab marker ----
 const markCanvas = document.createElement('canvas');
@@ -1032,6 +1082,7 @@ async function backToLobby(words, { close = false } = {}) {
     if (close) { const r = await lobby.leave(); state.lobbyLeave = r; } else state.lobbyEnd = await lobby.endDrain();
     await Promise.all(older);
   }
+  if (facadeOn) { facadeTell('end', { text: msg.textContent || '', returnPath: handoff.return_path }); return; }
   setTimeout(() => location.replace(handoff.return_path), 3000);
 }
 // THE BROWSER SEAT'S WAY OUT, the same here (mp-seat.js leavePlace, endRoomSeat's note, the hidden title):
@@ -1764,6 +1815,15 @@ function startChangeHorse() {
   if (metas.lobby) {
     if (!handoff) { state.phase = 'refused'; state.refused = intake && intake.status ? `hand-off ${intake.status}` : 'no hand-off'; say('Going back to the lobby...'); return; }
     if (!peek || peek.mode !== 'stream') { state.phase = 'refused'; state.refused = 'not a streamed seat ticket'; backToLobby('This seat is not a streamed seat.'); return; }
+    if (facadeOn) {
+      // Under the cabinet seat page: it has its own sound, main screen, layout, report and note. The horse change and
+      // the card prompts stay here (shown when the cabinet page lifts the frame), and the lobby's card path.
+      startMain();
+      startChangeHorse();
+      startLobby();
+      facadeTell('ready', { phase: state.phase });
+      return;
+    }
     startSound();
     startMain();
     startPhonePage();
