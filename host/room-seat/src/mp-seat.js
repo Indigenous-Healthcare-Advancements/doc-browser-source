@@ -106,6 +106,48 @@ if (intake && intake.giveBack) giveBackRefusedSeat(intake.giveBack);
 // No seat to open: the lobby says so on arrival (room-closing.js markSeatEndNote), instead of a bounce with no words.
 if (intake && intake.go && !isReload()) markSeatEndNote('no_seat');
 if (intake && intake.go) location.replace(intake.go);
+// THE CABINET FACADE (2026-12-06, John R Reeves III, MHA: a room seat must look and feel exactly like a server
+// cabinet's seat, on a computer as on a phone): with ?facade=1 inside a same-origin frame, this page runs under the
+// lobby's cabinet seat page (doc-arcade SeatPlayer). The lobby lays the frame exactly over its seat screen, so this
+// page shows only its own seat screen (the board stays here, no added delay) and, when the lobby lifts the frame over
+// everything, its dialogs (the game files, change horse, the card prompts). The lobby sends the cabinet's actions
+// (window.seat.facade.key: the on-screen pad's own way in), drives the sound, reads the main screen's stream, and hears
+// the end through postMessage ({ src: FACADE_SRC, kind: 'prompt' | 'end', ... }).
+const FACADE_SRC = 'doc-stream-facade';
+const facadeOn = (() => {
+  if (!roomSeat || new URLSearchParams(location.search).get('facade') !== '1') return false;
+  try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; }
+})();
+function facadeTell(kind, extra = {}) {
+  if (!facadeOn) return;
+  try { window.parent.postMessage({ src: FACADE_SRC, kind, ...extra }, location.origin); } catch { /* parent gone */ }
+}
+if (facadeOn) {
+  document.documentElement.classList.add('facade');
+  // Only the seat screen and the dialogs: the page's header, notices, pad, touch bar and main screen are the cabinet
+  // page's own there. Added here, so mp-seat.html's style sheet (shared with the streamed seat page) is unchanged.
+  const css = document.createElement('style');
+  css.textContent = [
+    'html.facade, html.facade body { background: #000 !important; margin: 0 !important; overflow: hidden !important; }',
+    'html.facade #seat-menu, html.facade #notice, html.facade #status, html.facade #main, html.facade #sound-ask,',
+    'html.facade #leave-confirm, html.facade #menu-btn, html.facade #bar-msg, html.facade #bar-leave, html.facade .docpad { display: none !important; }',
+    'html.facade #stage { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; margin: 0 !important;',
+    '  display: flex !important; align-items: center; justify-content: center; background: #000; }',
+    'html.facade #stage canvas#screen { position: static !important; width: 100% !important; height: 100% !important; object-fit: contain; margin: 0 !important; }',
+  ].join(' ');
+  document.head.appendChild(css);
+}
+// What the page is saying now: its notice when one is up, else its status line.
+function facadeWords() {
+  const n = document.getElementById('notice');
+  const t = n && !n.hidden ? n.textContent || '' : '';
+  return t || (msg ? msg.textContent || '' : '');
+}
+// The way back to the lobby: under the cabinet page, the cabinet page goes (it says the seat is over itself).
+function goReturn(path) {
+  if (facadeOn) { facadeTell('end', { text: facadeWords(), returnPath: path }); return; }
+  location.replace(path);
+}
 // Batch 1 step 1: the room seat's live controls (room-seat-input.js). The player's keys and controller go straight
 // into this page's own seat board, with the player's DOC Online mapping (doc_controls_v1, read by that module,
 // which never writes; this page still writes nothing to storage). The lab
@@ -1692,7 +1734,7 @@ function dropRoomSeat(why, text, delayMs) {
   state.roomEnd.back = handoff.return_path;
   // Not before the board has ended (a queued card write is held instead).
   const wait = Math.max(0, state.roomEnd.at + delayMs - Date.now(), boardEndsAt ? boardEndsAt + BACK_AFTER_BOARD_MS - Date.now() : 0);
-  backTimer = setTimeout(() => { backTimer = null; if (allOwed() === 0) location.replace(handoff.return_path); }, wait);
+  backTimer = setTimeout(() => { backTimer = null; if (allOwed() === 0) goReturn(handoff.return_path); }, wait);
 }
 // THE ROOM RESTART (the pilot, 2026-11-24; room-closing.js has the whole of it). The room said it is restarting,
 // before its hub stops: the words go up at once, in the status line and as a notice over the game that needs no
@@ -1817,7 +1859,7 @@ function showHeld() {
   const settledKept = heldLoose > 0 && !lost;
   heldLoose = sessions.unstashed();
   if (goBack && settledKept && keptTimer !== null) { clearTimeout(keptTimer); keptTimer = null; }
-  if (goBack && keptTimer === null) keptTimer = setTimeout(() => { keptTimer = null; if (stash && sessions.unstashed() === 0) location.replace(handoff.return_path); }, KEPT_NOTICE_MS);
+  if (goBack && keptTimer === null) keptTimer = setTimeout(() => { keptTimer = null; if (stash && sessions.unstashed() === 0) goReturn(handoff.return_path); }, KEPT_NOTICE_MS);
 }
 // The save queue's every change: the lab view, and the hold after the drop.
 function savesChanged(q, s) {
@@ -1850,7 +1892,7 @@ function savesChanged(q, s) {
   // An earlier lease's write is still kept in the stash: the kept notice and its way back stand (showHeld).
   if (sessions.oldOwed() > 0) { showHeld(); return; }
   state.roomEnd.back = handoff.return_path;
-  backTimer = setTimeout(() => { backTimer = null; if (allOwed() === 0) location.replace(handoff.return_path); }, RETURN_NOTICE_MS);
+  backTimer = setTimeout(() => { backTimer = null; if (allOwed() === 0) goReturn(handoff.return_path); }, RETURN_NOTICE_MS);
 }
 // 1d commit 5: the card is checked out once, after the lease's first 2xx
 // beat. A missing or malformed member_hash (the stash's key) is a seat bug
@@ -2458,6 +2500,8 @@ function showWayBack(path) {
   if (!wayBack) { wayBack = document.createElement('a'); wayBack.textContent = BACK.link; }
   wayBack.href = path;
   msg.append(' ', wayBack);
+  // Under the cabinet page the status line is not shown: the cabinet page says the words and offers the way back.
+  if (facadeOn) facadeTell('end', { text: facadeWords(), returnPath: path });
 }
 // The room's offer is over without a seat (a final refusal, the ticket ran
 // out, the page cannot run): the room seat goes back. The lab keeps showing
@@ -2921,3 +2965,53 @@ setInterval(() => {
     l ? `link up ${l.upSent} down ${l.downDelivered} released ${l.released} not at barrier ${l.notAtBarrier}` : 'link -',
     `card writes ${state.cardWrites} acks ${state.cardAcks.map((a) => a.verdict).join(',')}`].join('\n');
 }, 500);
+
+// ---- the cabinet facade: the lobby's cabinet seat page's side (see FACADE_SRC above) ----
+if (facadeOn) {
+  const dlgs = typeof document.querySelectorAll === 'function' ? [...document.querySelectorAll('.seat-dlg')] : [];
+  const filesBox = document.getElementById('files-ask');
+  const promptOpen = () => (typeof filesAskUp === 'function' && filesAskUp()) || (!!filesBox && !filesBox.hidden) || dlgs.some((d) => !d.hidden && d.id !== 'leave-confirm');
+  const sound = () => (seatAudio ? seatAudio.state() : null);
+  window.seat.facade = {
+    // The room's main screen (room-main-view.js): the cabinet page shows it in its own mains. The seat screen is this
+    // page's own canvas, which the cabinet page shows by laying the frame over its seat screen.
+    tracks: () => ({ video: null, main: mainVideo ? mainVideo.srcObject || null : null, mainAudio: null }),
+    key(type, action) {
+      if (!seatInput) return false;
+      if (type === 'keydown') return seatInput.padPress(action);
+      if (type === 'keyup') return seatInput.padRelease(action);
+      return false;
+    },
+    releaseAll() { if (seatInput) seatInput.padReleaseAll(); },
+    leave: () => seatLeave.leave('finish'),
+    changeHorse: () => askChangeHorse(),
+    canChangeHorse: () => !!(changeBtn && !changeBtn.hidden),
+    // 'streaming' once the station is the player's (the cabinet page's word for playing), else the page's own phase.
+    phase: () => (state.phase === 'seated' && stationMine ? 'streaming' : state.phase),
+    say: () => (msg ? msg.textContent || '' : ''),
+    promptOpen,
+    // The sound: the seat's own (the board's) and the main screen's, both played by this page (room-seat-audio.js).
+    sound,
+    unlock() { if (seatAudio) seatAudio.unlock(); },
+    soundSet({ seatMuted, seatLevel, mainMuted, mainLevel } = {}) {
+      const a = sound();
+      if (!a || !seatAudio) return null;
+      if (typeof seatMuted === 'boolean' && a.muted !== seatMuted) seatAudio.press();
+      if (typeof seatLevel === 'number') seatAudio.setLevel(Math.max(0, Math.min(1, seatLevel)));
+      if (a.main && typeof mainMuted === 'boolean' && a.main.muted !== mainMuted) seatAudio.pressMain();
+      if (typeof mainLevel === 'number') seatAudio.setMainLevel(Math.max(0, Math.min(1, mainLevel)));
+      return sound();
+    },
+  };
+  let wasOpen = false;
+  const look = () => { const o = promptOpen(); if (o !== wasOpen) { wasOpen = o; facadeTell('prompt', { open: o }); } };
+  if (typeof MutationObserver === 'function') {
+    const watch = new MutationObserver(look);
+    for (const d of [...dlgs, filesBox].filter(Boolean)) watch.observe(d, { attributes: true, attributeFilter: ['hidden'] });
+  }
+  setInterval(look, 500);
+  // The page's words, for the cabinet page's wait card and its end note.
+  let said = '';
+  setInterval(() => { const t = facadeWords(); if (t !== said) { said = t; facadeTell('say', { text: t, phase: window.seat.facade.phase() }); } }, 500);
+  facadeTell('ready', { phase: state.phase });
+}
