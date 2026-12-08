@@ -74,37 +74,62 @@ export async function playerGameFiles(names, { getRoot = defaultGetRoot } = {}) 
 
 // createGameCache({ getRoot, subtle }): getRoot returns the OPFS root
 // (injectable for tests); subtle is Web Crypto's SubtleCrypto.
+//
+// ONE COPY PER FILES GROUP (2026-12-08): each group (editions.js filesFrom: A for Rev C and both Rebalanced
+// editions, J99, J2K, RD, D2, D2E) keeps its own two files and record in its own folder, CACHE_DIR/<group>/, so
+// a member who plays Rev C and then Rev D is not asked for the Rev C files again (before, one record served the
+// whole cache and a pick for another version replaced it). The site's game files page (doc-arcade /game-files)
+// writes the same layout. A record left at the top of CACHE_DIR by an older page is still read for its own group,
+// and is removed when that group is stored again.
+export const groupDirName = (edition) => { const g = filesEditionOf(edition); return g && /^[A-Z0-9]{1,8}$/.test(g) ? g : null; };
+
 export function createGameCache({ getRoot = defaultGetRoot, subtle = globalThis.crypto && globalThis.crypto.subtle } = {}) {
-  const dir = async (create) => (await getRoot()).getDirectoryHandle(CACHE_DIR, { create });
+  const top = async (create) => (await getRoot()).getDirectoryHandle(CACHE_DIR, { create });
+  const groupDir = async (edition, create) => {
+    const g = groupDirName(edition);
+    if (!g) throw new Error('unknown edition');
+    return (await top(create)).getDirectoryHandle(g, { create });
+  };
+
+  async function writeFile(d, name, data) {
+    const h = await d.getFileHandle(name, { create: true });
+    const w = await h.createWritable();
+    try { await w.write(data); await w.close(); } catch (err) { if (typeof w.abort === 'function') await w.abort(); throw err; }
+  }
 
   // files: [[name, ArrayBuffer], ...] that already passed gameSetProblem.
   async function store(files, edition = 'A') {
     const why = gameSetProblem(files, edition);
     if (why) throw new Error(`not cached: ${why}`);
     if (!subtle) throw new Error('not cached: no Web Crypto');
-    const d = await dir(true);
+    const d = await groupDir(edition, true);
     const record = { v: 1, edition, files: [] };
     for (const [name, bytes] of files) {
-      const h = await d.getFileHandle(name, { create: true });
-      const w = await h.createWritable();
-      try { await w.write(new Uint8Array(bytes)); await w.close(); } catch (err) { if (typeof w.abort === 'function') await w.abort(); throw err; }
+      await writeFile(d, name, new Uint8Array(bytes));
       record.files.push({ name, size: bytes.byteLength, sha256: await sha256Hex(bytes, subtle) });
     }
-    const rh = await d.getFileHandle(CACHE_RECORD, { create: true });
-    const rw = await rh.createWritable();
-    await rw.write(new TextEncoder().encode(JSON.stringify(record)));
-    await rw.close();
+    await writeFile(d, CACHE_RECORD, new TextEncoder().encode(JSON.stringify(record)));
+    await dropLegacy(edition);
     return { names: record.files.map((f) => f.name) };
   }
 
-  // Returns { ok: true, files } with the cached [name, ArrayBuffer] pairs,
-  // or { ok: false, reason } ('none' when nothing is cached).
-  // The record serves every edition of its files group (editions.js filesFrom): A, B and B73 all run the stock Rev C
-  // files, so a member moving between revc, revcb and revcb2 seats is not asked for them again. What is loaded is
-  // still the stock files, checked here (sizes, SHA-256, the wanted edition's game set) and by the seat (game-check).
-  async function load(edition = 'A') {
-    let d;
-    try { d = await dir(false); } catch { return { ok: false, reason: 'none' }; }
+  // An older page's single record at the top of CACHE_DIR, for this group only: its files are removed with it.
+  async function legacyRecord(t, edition) {
+    try {
+      const rec = JSON.parse(await (await (await t.getFileHandle(CACHE_RECORD)).getFile()).text());
+      return rec && filesEditionOf(rec.edition) === filesEditionOf(edition) ? rec : null;
+    } catch { return null; }
+  }
+  async function dropLegacy(edition) {
+    let t;
+    try { t = await top(false); } catch { return; }
+    const rec = await legacyRecord(t, edition);
+    if (!rec) return;
+    for (const f of Array.isArray(rec.files) ? rec.files : []) { if (f && !checkRomName(f.name)) { try { await t.removeEntry(f.name); } catch { /* gone */ } } }
+    try { await t.removeEntry(CACHE_RECORD); } catch { /* gone */ }
+  }
+
+  async function readSet(d, edition) {
     let record;
     try { record = JSON.parse(await (await (await d.getFileHandle(CACHE_RECORD)).getFile()).text()); } catch { return { ok: false, reason: 'none' }; }
     const group = filesEditionOf(edition);
@@ -123,9 +148,32 @@ export function createGameCache({ getRoot = defaultGetRoot, subtle = globalThis.
     return { ok: true, files };
   }
 
-  // Removes the cached files and the record (the whole cache folder).
-  async function forget() {
-    try { await (await getRoot()).removeEntry(CACHE_DIR, { recursive: true }); } catch { /* nothing cached */ }
+  // Returns { ok: true, files } with the cached [name, ArrayBuffer] pairs,
+  // or { ok: false, reason } ('none' when nothing is cached for this group).
+  // A group serves every edition that runs its files (editions.js filesFrom): A, B and B73 all run the stock Rev C
+  // files, so a member moving between revc, revcb and revcb2 seats is not asked for them again. What is loaded is
+  // still the stock files, checked here (sizes, SHA-256, the wanted edition's game set) and by the seat (game-check).
+  async function load(edition = 'A') {
+    if (!groupDirName(edition)) return { ok: false, reason: 'record' };
+    let d = null;
+    try { d = await groupDir(edition, false); } catch { d = null; }
+    if (d) return readSet(d, edition);
+    let t;
+    try { t = await top(false); } catch { return { ok: false, reason: 'none' }; }
+    if (!(await legacyRecord(t, edition))) return { ok: false, reason: 'none' };
+    return readSet(t, edition);
+  }
+
+  // forget(edition): that group's copy only (and an older page's record for it). forget(): every group.
+  async function forget(edition) {
+    if (edition === undefined) {
+      try { await (await getRoot()).removeEntry(CACHE_DIR, { recursive: true }); } catch { /* nothing cached */ }
+      return;
+    }
+    const g = groupDirName(edition);
+    if (!g) return;
+    try { await (await top(false)).removeEntry(g, { recursive: true }); } catch { /* nothing cached */ }
+    await dropLegacy(edition);
   }
 
   return { store, load, forget };

@@ -1013,7 +1013,7 @@ if (input.files && input.files.length > 0) onFilesPicked();
 if (cache && isolated && peek && peek.tag && !netemParsed.error) {
   forgetBtn.hidden = true;
   forgetBtn.addEventListener('click', async () => {
-    await cache.forget();
+    await cache.forget(cacheEdition);
     forgetBtn.hidden = true;
     msg.textContent = fileSource === 'cached' ? 'Cached game files forgotten (this page keeps using them until it is reloaded).' : 'Cached game files forgotten.';
   });
@@ -1033,7 +1033,7 @@ if (cache && isolated && peek && peek.tag && !netemParsed.error) {
         if (state.roomEnd || files || picking) return; // an end, or a pick, won meanwhile
         if (!c.ok) {
           state.gameRefused = { which: c.which, why: c.why };
-          cache.forget().then(() => {}, () => {});
+          cache.forget(cacheEdition).then(() => {}, () => {});
           forgetBtn.hidden = true;
           msg.textContent = `${gameRefusalText(c)} Pick the game files again.`;
           filesAskShow(`${gameRefusalText(c)} Choose the game files again.`);
@@ -1270,7 +1270,7 @@ function maybeStart() {
         const note = `game refused (${reportText(String(m.which), 8)} ${reportText(String(m.why), 12)})`;
         const text = gameRefusalText({ ok: false, which: m.which, why: m.why, name: typeof m.name === 'string' ? m.name.slice(0, 24) : null });
         st.errors.push(note);
-        if (cache) cache.forget().then(() => {}, () => {});
+        { const fe = filesEdition || (handoff ? releaseEdition(handoff.release) : null); if (cache && fe) cache.forget(fe).then(() => {}, () => {}); }
         if (handoff) { boardDead = true; endRoomSeat('bug', text, 0, note); } else { state.phase = 'refused'; state.refused = 'game files'; msg.textContent = text; }
         break;
       }
