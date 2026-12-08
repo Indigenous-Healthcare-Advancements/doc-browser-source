@@ -5,8 +5,8 @@ Copyright (C) 2026 John R Reeves III. GPL-2.0-or-later.
 The page a player opens to take one seat in a shared room: the player's own
 game board runs in the player's browser and is linked to a room that runs the
 rest of the cabinet. This folder is the page exactly as it is served, copied
-from doc-web commit 64cfd53 (64cfd53b2a146861c155738c763460d91031fbb6,
-2026-12-06): the page and 60 modules, and the streamed seat page
+from doc-web commit 589d55b (589d55bb12e179ce35b3f211e3795c30eede0546,
+2026-12-08): the page and 62 modules, and the streamed seat page
 (`mp-stream-seat.html`) with its 3 modules. There is no build step; the modules are
 served as written.
 

@@ -63,11 +63,12 @@ import { createPadChoice } from './room-seat-pad-choice.js';
 import { createControlsPanel } from './room-seat-controls.js';
 import { createMainView, mainWhepUrl, mainViewSupported } from './room-main-view.js';
 import { createRoomSeatPad, padLangFor } from './room-seat-pad.js';
+import { jaRoom, startJa } from './room-lang.js';
 import { createSeatAudio, soundButtonView, mainButtonView, soundPromptView } from './room-seat-audio.js';
 import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-seat-layout.js';
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
 import { createLeaseSessions, leaseView } from './room-lease-session.js';
-import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, cardOutChooser } from './room-seat-swap.js';
+import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
 import { chooserView, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
 import { createSeatCalls, giveBackRefusedSeat } from './room-seat-net.js';
 import { checkGameFiles, gameRefusalText, gameCheckWanted } from './game-check.js';
@@ -99,6 +100,8 @@ const partyOn = roomSeat && partyFrame(window, metas.home);
 const panelNo = partyOn ? partyPanel(window, metas.home) : null;
 const intake = roomSeat ? roomSeatIntake({ now: Date.now(), expect: metas.expect, reload: isReload(), ...(panelNo !== null ? { key: partyHandoffKey(panelNo) } : {}) }) : null;
 const handoff = intake ? intake.handoff : null;
+// Japanese versions: the Japanese above each English line, the English kept for English speakers (room-lang.js).
+if (handoff && jaRoom(handoff.release)) startJa(document);
 // A refused entry: the lobby had already reserved the place and opened the lease, so both are given back before the
 // page goes (keepalive, so they outlive the way back; room-seat-net.js giveBackRefusedSeat). An entry this page may
 // not act on was left for the lobby instead, which frees it on arrival (room-seat-handoff.js).
@@ -350,7 +353,10 @@ const READER_STUCK_TEXT = 'Your card could not be put back in the reader. Leave 
 // sees a fresh insert. Lab finding behind it (L5 and multiboard run ri2, 2026-12-03): an insert the game does not take
 // leaves the core's reader holding the card while the game waits for a card to arrive, and every later press only
 // reloads it, so the seat sat out race after race until it was freed as idle.
-const REINSERT_RELEASES = new Set(['doc2k']);
+// Rev D (doc-ops #1481, labs revd-s2 and revd-r2, 2026-12-07): it keeps the card between races, and gives it back only
+// when the member stops playing (its own timer ends the game). A card put back by hand after that eject was given back
+// again at once, so after the card out chooser's Keep or change the page puts it back the same way (reinsertAfterChoice).
+const REINSERT_RELEASES = new Set(['doc2k', 'revd']);
 const REINSERT_TEXT = (name) => `The game has given ${name}'s card back. Putting it back in for the next race.`;
 const REINSERT_HELP_TEXT = (name) => `The game has given ${name}'s card back. Press Insert card to put it back in.`;
 // WHEN TO PRESS (doc-ops #1471, the sit-out check 2026-12-03, 11 timed presses in a 4-seat lab room plus the
@@ -558,6 +564,9 @@ if (partyOn) window.seat.cardIn = () => !!reader.in;
 let cardOutBusy = false;
 // The DOC 2000 re-insert under way (autoReinsert), or null.
 let reinsertRun = null;
+// CHANGE_AT_CARD_OUT_RELEASES (DOC 2000): Change horse was pressed while the card was in the game, so the next card out
+// of this session's card opens "Which horse next?" instead of the re-insert. { session }, or null.
+let changeAsked = null;
 // #169: every leave goes through seatLeave (mp-seat-eject.js createSeatLeave). On a Japanese game (DOC '99) with a
 // card in, no CARD is pressed (section 11, checklist item 1): the card the game last wrote is already in the save
 // queue, and leave()'s card look takes any write not seen yet. Rev C: leave() as before. Every room seat end runs it
@@ -1219,8 +1228,11 @@ function maybeStart() {
       // The card reader's own events (room seat only): the insert button, and the game's own eject.
       // (An insert press the board saw just before it acted on a card-swap still names the generation it had.)
       case 'card-in': if (((m.gen ?? 0) === cardGen || (swapWait && (m.gen ?? 0) === boardGen)) && state.hasCard && !reader.empty) { reader.in = true; reader.inAt = Date.now(); cardNowIn(); } break;
-      case 'card-out':
+      case 'card-out': {
         if ((m.gen ?? 0) !== cardGen) break;
+        // The member asked for the chooser at this card out (DOC 2000's Change horse while the card was in the game).
+        const asked = !!changeAsked && changeAsked.session === session && !!reader.in;
+        changeAsked = null;
         if (reader.in) {
           reader.in = false;
           // (A "still in the game" line is no longer true.)
@@ -1231,12 +1243,15 @@ function maybeStart() {
           // the line went on saying the card was in the game; lab jp8l: a new horse's "is saved. You can enter the next
           // race." stayed up the same way).
           else if (!state.roomEnd && handoff && !cardOutChooser(handoff.release) && !REINSERT_RELEASES.has(handoff.release) && (msg.textContent === lineWritten || msg.textContent === newHorseSavedLine || msg.textContent === SWAP_TEXT.cardNowIn(horseNow()))) { msg.textContent = SWAP_TEXT.done(horseNow()); lineWritten = null; }
-          cardCameOut(cardGen);
+          cardCameOut(cardGen, { asked });
         }
         reader.outs++;
         state.cardOut = { at: Date.now(), gen: cardGen, n: reader.outs };
-        if (handoff && REINSERT_RELEASES.has(handoff.release)) autoReinsert(cardGen);
+        // (A release with the card out chooser, or a card out the member asked the chooser for, puts the card back after
+        // the member's Keep or change: reinsertAfterChoice.)
+        if (handoff && REINSERT_RELEASES.has(handoff.release) && !cardOutChooser(handoff.release) && !asked) autoReinsert(cardGen);
         break;
+      }
       // Every board 'error' is fatal (the core's start, the game's load, a
       // retro_run that threw), so a room seat ends as 'bug' with the plain
       // notice. Before 'ready' the board never started: it is dead, no card
@@ -2114,8 +2129,8 @@ async function askChangeHorse() {
   if (!chooser || !seatCalls || state.roomEnd || swapRun || chooserAsking || cardOutBusy || chooser.isOpen() || state.otherHorse) return;
   if (!board || boardDead || state.phase !== 'seated' || state.warm) { msg.textContent = CHANGE_NOT_YET_TEXT; return; }
   // The card is in the game: the game would write THIS horse over any card put in the reader under it. A change
-  // waits for the game's own eject (which opens this panel by itself).
-  if (cardInPlay()) { msg.textContent = SWAP_TEXT.cardIn(horseNow()); return; }
+  // waits for the game's own eject (which opens this panel by itself; on DOC 2000 the press asks it to: changeAsked).
+  if (cardInPlay()) { cardStillIn(); return; }
   chooserAsking = true;
   // From the press on, the Insert button is kept from the game (lab run of 2026-11-22: a card that goes in while
   // its file is being changed comes out a mix of two cards): the panel holds the input itself once it is open.
@@ -2129,7 +2144,7 @@ async function askChangeHorse() {
     if (state.roomEnd || swapRun || state.otherHorse) return;
     if (msg.textContent === CHANGE_ASKING_TEXT) msg.textContent = before;
     // (A press the board saw in the frame of the click: the card is in the game after all.)
-    if (cardInPlay()) { msg.textContent = SWAP_TEXT.cardIn(horseNow()); return; }
+    if (cardInPlay()) { cardStillIn(); return; }
     const a = r ? r.a : null;
     // No list: the lobby's own words for a refusal (a lease that has ended is ended by its own beat, as ever).
     if (!r || !r.view) { msg.textContent = !a || a.network || a.status >= 500 ? SWAP_TEXT.lobbyUnreachable : refusalWords(a.body, a.status); return; }
@@ -2141,11 +2156,24 @@ async function askChangeHorse() {
     if (seatInput) { if (opened) seatInput.hold('change-ask', false); else seatInput.unholdWhenIdle('change-ask'); }
   }
 }
+// Change horse with the card in the game: on DOC 2000 (CHANGE_AT_CARD_OUT_RELEASES) the press is kept, and the game's
+// eject after this race opens the chooser; elsewhere the member finishes the game first.
+function cardStillIn() {
+  if (handoff && changeAtCardOut(handoff.release) && chooser && seatCalls) { changeAsked = { session }; msg.textContent = SWAP_TEXT.cardInAsked(horseNow()); return; }
+  msg.textContent = SWAP_TEXT.cardIn(horseNow());
+}
 // "Keep [name]" (or Escape): the panel closes and nothing has changed.
 // (After the game's own eject the page had taken the card out of the reader: Keep puts it back.)
 function chooserKeep() {
   if (chooser) chooser.close();
-  if (reader.empty && !state.roomEnd && !swapRun) refillReader(session);
+  const back = reader.empty && !state.roomEnd && !swapRun ? refillReader(session) : true;
+  Promise.resolve(back).then(() => reinsertAfterChoice()).catch(() => {});
+}
+// A release that re-inserts (REINSERT_RELEASES) and has the card out chooser (Rev D) puts the card back itself after
+// Keep or a change, timed from the game's eject and checked as DOC 2000's is.
+function reinsertAfterChoice() {
+  if (!handoff || !REINSERT_RELEASES.has(handoff.release) || state.roomEnd || reader.in || reader.empty) return;
+  autoReinsert(cardGen, state.cardOut ? state.cardOut.at : Date.now());
 }
 // The panel's own "Leave seat" (it covers the page's Leave button): one press. The horse is kept (after the game's
 // own eject the card goes back in the reader, with nothing said), and then the seat leaves as its Leave button
@@ -2313,12 +2341,24 @@ async function refillReader(s, { stillIn = false, quiet = false } = {}) {
 // member has chosen (or until this gives up), so no button can put the card back in underneath it. Nothing is asked
 // of the room server until a horse is chosen. Where there is nothing to choose, nothing happens: the card stays in
 // the reader and the member plays on (or leaves) as before.
-async function cardCameOut(gen) {
-  if (!chooser || !seatCalls || cardOutBusy || state.roomEnd || swapRun || chooserAsking || chooser.isOpen() || state.otherHorse) return;
-  // The releases whose eject is Rev C's (room-seat-swap.js CARD_OUT_CHOOSER_RELEASES).
-  if (!cardOutChooser(handoff.release)) return;
+// asked: the member asked for the chooser at this card out (DOC 2000, changeAsked). Where it does not open (nothing to
+// choose, its save not landed, the seat busy), the card goes back in as after every race (reinsertAfterChoice).
+async function cardCameOut(gen, { asked = false } = {}) {
+  let opened = false;
+  try { opened = await cardOutOpen(gen, asked); }
+  finally {
+    if (asked && !opened && !state.roomEnd && !swapRun && !(chooser && chooser.isOpen())) {
+      const back = reader.empty && session ? refillReader(session, { quiet: true }) : true;
+      Promise.resolve(back).then(() => reinsertAfterChoice()).catch(() => {});
+    }
+  }
+}
+async function cardOutOpen(gen, asked) {
+  if (!chooser || !seatCalls || cardOutBusy || state.roomEnd || swapRun || chooserAsking || chooser.isOpen() || state.otherHorse) return false;
+  // The releases whose eject is Rev C's (room-seat-swap.js CARD_OUT_CHOOSER_RELEASES), or a card out the member asked for.
+  if (!cardOutChooser(handoff.release) && !asked) return false;
   const s = session;
-  if (!s || sessions.owner(gen) !== s || !s.queue || !board || boardDead || state.phase !== 'seated' || newHorseWaiting()) return;
+  if (!s || sessions.owner(gen) !== s || !s.queue || !board || boardDead || state.phase !== 'seated' || newHorseWaiting()) return false;
   cardOutBusy = true;
   if (seatInput) seatInput.hold('card-out', true);
   const off = () => !!state.roomEnd || swapRun !== null || session !== s || state.otherHorse || chooser.isOpen() || state.phase !== 'seated';
@@ -2344,6 +2384,7 @@ async function cardCameOut(gen) {
     // The chooser holds the input itself while it is open.
     if (seatInput) { if (opened) seatInput.hold('card-out', false); else seatInput.unholdWhenIdle('card-out'); }
   }
+  return opened;
 }
 // THE DOC 2000 RE-INSERT (REINSERT_RELEASES): after the game's own eject of the card the lease holds now, the page puts
 // it back. Each try: one press of Insert card (the seat's own input, so every hold still applies); the game took it
@@ -2494,6 +2535,7 @@ async function changeTo(pick) {
   // (A new horse whose card the game already wrote: its save is on its way, and its own line may be up already.)
   if (!(r.newHorse && state.newHorse && state.newHorse.writes > 0)) msg.textContent = r.newHorse ? (pick.adopt ? SWAP_TEXT.doneAdopt : SWAP_TEXT.doneNew) : SWAP_TEXT.done(pick.name);
   sendReport(true);
+  reinsertAfterChoice();
 }
 // The link worker is gone (onerror, then silence): its clock went with it.
 function linkDead() {

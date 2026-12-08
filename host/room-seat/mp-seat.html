@@ -341,6 +341,14 @@
   body.touch .padsize-lbl, body.touch .padsize-val { font-size: 16px; color: #c8c8c8; }
   body.touch .padsize input[type="range"] { height: 48px; }
 </style>
+<style>
+/* Japanese versions (DOC '99, DOC 2000, DOC II Japanese): the Japanese above each English line (src/room-lang.js). */
+html.room-ja [data-ja]::before { content: attr(data-ja); display: block; font-size: 1.08em; font-weight: inherit; line-height: 1.35;
+  font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans JP", system-ui, sans-serif; margin-bottom: .15em; }
+html.room-ja [data-ja] { font-size: .92em; }
+html.room-ja [data-ja] [data-ja] { font-size: 1em; }
+html.room-ja button[data-ja]::before { font-size: 1.05em; margin-bottom: .05em; }
+</style>
 </head>
 <body>
 <header id="seat-menu">
