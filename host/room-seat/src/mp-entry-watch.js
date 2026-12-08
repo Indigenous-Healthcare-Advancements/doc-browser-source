@@ -17,13 +17,10 @@ export const REVC_GAME = 'drbyocwc.zip';
 export const DOC99_GAME = 'derbyoc.zip';
 export const REVD_GAME = 'derbyocw.zip';
 export const DOC2K_GAME = 'derbyo2k.zip';
-// DOC II (derbyoc2, editions D2 and D2E, doc-ops #1472). Its PHASE, STATE, entry latch and RX bases are NOT known yet:
-// DOC II's program is a later code generation (its data literals are P1 addresses, 0x8Cxxxxxx, and the pair rule of
-// tools/rom-words.mjs finds no PHASE/STATE pair), and the lab word watch of 2026-12-04 (Smolcomp d2w1, 14,000 frames,
-// three race cycles at 4 seats) found only the link block's own state words (0x0C434A70 and 0x0C434A74: 0, 1, 2), not a
-// Rev C style PHASE with lobby, race and results values. So a DOC II room watches NOTHING: no Rev C fallback (Rev C's
-// addresses mean something else in DOC II's memory), its master PHASE stays unknown, no seat is admitted (mp-room.js
-// atLobby) and no race is counted. The doc2 and doc2en rows stay closed until a lab pins these words.
+// DOC II (derbyoc2, editions D2 and D2E, doc-ops #1472). Its program is a later code generation (its data literals are
+// P1 addresses, 0x8Cxxxxxx, and the pair rule of tools/rom-words.mjs finds no PHASE/STATE pair), so Rev C's addresses
+// are never used for it. Its words were found by lab RAM scan instead (2026-12-04, below: the master PHASE, the seat
+// card, race and lane words, the RX mode bases), and the doc2 and doc2en rooms opened to members on them (2026-12-04).
 export const DOC2_GAME = 'derbyoc2.zip';
 // The high byte of a linked board's comm2: the station count the game reports once the ring is up. Rev C, Rev D,
 // DOC '99 and DOC 2000 report the seats (4 or 8); DOC II (derbyoc2.zip, JP and English) reports the ring's nodes, the

@@ -59,14 +59,22 @@ export const isHandLine = (text) => typeof text === 'string' && text.endsWith(HA
 // THE RELEASES WHOSE SEATS OPEN "Which horse next?" WHEN THE GAME GIVES THE CARD BACK (and whose lobby changes horses
 // in the seat: doc-arcade lib/roomSeatSwap SWAP_ROMS). Rev C, and Rev C Rebalanced (both editions), which runs from the
 // stock Rev C files (editions.js filesFrom 'A'), so its eject is Rev C's (John R Reeves III, MHA, 2026-12-06: "all of
-// our rooms operate the same"). Rev D and DOC II join after a lab check of their eject; DOC '99 and DOC 2000 (stints)
-// wait for their latch work.
-export const CARD_OUT_CHOOSER_RELEASES = Object.freeze(['revc', 'revcb', 'revcb2']);
+// our rooms operate the same"). DOC II and DOC II English joined 2026-12-07 after the seat horse change lab (Smolcomp
+// swap-1206); Rev D joined after lab revd-r2 (the page puts its card back after the choice); DOC '99 joined 2026-12-07
+// (doc-ops #1481: its game keeps the card while the member plays on, and gives it back when they stop, as Rev D's).
+export const CARD_OUT_CHOOSER_RELEASES = Object.freeze(['revc', 'revcb', 'revcb2', 'doc2', 'doc2en', 'revd', 'doc99']);
 export const cardOutChooser = (release) => CARD_OUT_CHOOSER_RELEASES.includes(String(release || ''));
+// THE RELEASES WHOSE GAME GIVES THE CARD BACK AFTER EVERY RACE (DOC 2000, doc-ops #1471): the page puts it back by
+// itself for the next race, so "Which horse next?" does not open at each one. Change horse pressed while the card is
+// in the game ASKS for it: at the next card out the chooser opens instead of the card going back (doc-ops #1481).
+export const CHANGE_AT_CARD_OUT_RELEASES = Object.freeze(['doc2k']);
+export const changeAtCardOut = (release) => CHANGE_AT_CARD_OUT_RELEASES.includes(String(release || ''));
 
 export const SWAP_TEXT = Object.freeze({
   cardBusy: (name) => `${name}'s card is still being saved. Try again in a moment.`,
   cardIn: (name) => `${name} is still in the game. Finish this game first: when the game gives the card back you can change horses.`,
+  // CHANGE_AT_CARD_OUT_RELEASES: Change horse pressed while the card is in the game.
+  cardInAsked: (name) => `When this race is over the game gives ${name}'s card back, and "Which horse next?" opens.`,
   roomUnreachable: 'The room did not answer, so nothing was changed. You can keep playing, or try again in a moment.',
   lobbyUnreachable: 'The rooms did not answer, so nothing was changed. You can keep playing, or try again in a moment.',
   roomRefused: 'This room cannot change horses right now. Nothing was changed.',

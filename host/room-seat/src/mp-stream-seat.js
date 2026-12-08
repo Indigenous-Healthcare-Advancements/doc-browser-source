@@ -30,6 +30,7 @@ import { createRoomSeatInput, SEAT_ACTION_IDS } from './room-seat-input.js';
 import { createControlsPanel } from './room-seat-controls.js';
 import { createMainView, mainWhepUrl, mainViewSupported } from './room-main-view.js';
 import { createRoomSeatPad, padLangFor } from './room-seat-pad.js';
+import { jaRoom, startJa } from './room-lang.js';
 import { createSeatAudio, mainButtonView, soundPromptView, loadSound, saveSound, SEAT_SOUND_KEY } from './room-seat-audio.js';
 import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-seat-layout.js';
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
@@ -37,7 +38,7 @@ import { roomEndOfSeat, SEAT_END_REASONS, ROOM_RESTART_REASON, ROOM_RESTART_TEXT
 import { REQUEST_TIMEOUT_MS as SAVE_REQUEST_MS } from './room-save-queue.js';
 import { giveBackRefusedSeat, createSeatCalls } from './room-seat-net.js';
 import { leaseView } from './room-lease-session.js';
-import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, cardOutChooser } from './room-seat-swap.js';
+import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
 import { chooserView, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
 import { createStreamLobby, createStreamLeaseChain, streamSeatMetas, streamEndNote, LINK_LOST_RE, NEW_HORSE_WORDS, LEAVE_DRAIN_MS } from './stream-seat-lobby.js';
 import { roomSeatIntake, isReload, handoffIceServers, mainViewIceServers, ROOM_SEAT_HANDOFF_KEY, wayBackWords, serverNow } from './room-seat-handoff.js';
@@ -84,6 +85,8 @@ const frag = new URLSearchParams(location.hash.slice(1));
 const metas = streamSeatMetas();
 const intake = metas.lobby ? roomSeatIntake({ now: Date.now(), expect: metas.expect, reload: isReload(), key: metas.key || ROOM_SEAT_HANDOFF_KEY }) : null;
 const handoff = intake && intake.handoff ? intake.handoff : null;
+// Japanese versions: the Japanese above each English line, the English kept for English speakers (room-lang.js).
+if (handoff && jaRoom(handoff.release)) startJa(document);
 // Under the cabinet page the way back is the cabinet page's: it goes, not this hidden frame.
 if (intake && intake.go) { if (facadeOn) facadeTell('end', { text: '', returnPath: intake.go }); else location.replace(intake.go); }
 const ticket = handoff ? handoff.room_ticket : frag.get('ticket') || '';
@@ -194,6 +197,7 @@ const chain = createStreamLeaseChain();
 let topGen = 0; // the highest card generation this page has seen or asked for
 let liveCard = null; // the card (base64) as the game last wrote it for the lease held now, or its checkout's (autoReinsert)
 let reinsertRun = null; // the DOC 2000 re-insert under way (autoReinsert), or null
+let swapOutAt = null; // the eject a change answered: its card goes back timed from it (reinsertAfterChoice)
 let lastReaderPutAt = -Infinity; // when the page last asked the room to empty or refill the reader (readerPut)
 function onWrite(w) {
   if (lobby) {
@@ -211,6 +215,8 @@ function onWrite(w) {
     // The card as the game last wrote it: what the DOC 2000 re-insert puts back in the reader (autoReinsert).
     if (own === lobby && !state.otherHorse) liveCard = b64(w.bytes);
     if (!own.write(w.n, w.bytes)) state.writes.dup++;
+    // A card the game writes is in the game (mp-seat.js roomCardWrite); a late write of the gen that came out is not.
+    if (own === lobby && !rd.in && !rd.empty && !(state.cardOut && state.cardOut.lobby === lobby && state.cardOut.gen === g)) { rd.in = true; rd.idle = false; if (state.card) state.card.in = true; }
     return;
   }
   state.writes.got++;
@@ -1174,7 +1180,8 @@ function makeLobby(view) {
       if (newHorseHold) { newHorseHold = false; if (seatInput) seatInput.unholdWhenIdle('new-horse'); inputChanged(); }
       if (!state.roomEnd) say(`${n.name || 'Your new horse'} ${NEW_HORSE_WORDS.saved}`);
       // A new horse's first eject came before its first save landed: its card goes back in now (mp-seat.js).
-      if (handoff && REINSERT_RELEASES.has(handoff.release) && state.cardOut && state.cardOut.lobby === me && !rd.in) autoReinsert(state.cardOut);
+      const out = state.cardOut || (swapOutAt !== null ? { at: swapOutAt, lobby: me } : null);
+      if (handoff && REINSERT_RELEASES.has(handoff.release) && out && out.lobby === me && !rd.in) autoReinsert(out);
     },
     onFirstRefused: ({ status, why }) => {
       const n = state.newHorse;
@@ -1256,7 +1263,8 @@ async function otherHorseEnd(o, me) {
 // after the eject. It stops when the card is in, or when the seat is no longer simply streaming with this lease (a
 // leave, an end, a change or its panel, another horse's card, the link away). After REINSERT_HELP_AFTER tries the
 // member is asked to press Insert card as well. A room that never sent the STATE (an older room page): nothing is done.
-const REINSERT_RELEASES = new Set(['doc2k']);
+// (Rev D: mp-seat.js; after the card out chooser's Keep or change, reinsertAfterChoice.)
+const REINSERT_RELEASES = new Set(['doc2k', 'revd']);
 const REINSERT_TEXT = (name) => `The game has given ${name}'s card back. Putting it back in for the next race.`;
 const REINSERT_HELP_TEXT = (name) => `The game has given ${name}'s card back. Press Insert card to put it back in.`;
 const REINSERT_AFTER_PHASE1_MS = 8500;
@@ -1330,9 +1338,22 @@ async function readerPut(l, b64card, { reinsert = false } = {}) {
 // back and leaves. Where there is nothing to choose, nothing happens: the card stays and the member plays on.
 const CARD_OUT_LEAD = (name) => `The game has given ${name}'s card back. Take another horse, or keep ${name}.`;
 let cardOutBusy = false;
-async function cardCameOut(out) {
-  if (!chooser || !seatCalls || cardOutBusy || seatEnding() || swapRun || chooserAsking || chooser.isOpen() || state.otherHorse) return;
-  if (!handoff || !cardOutChooser(handoff.release)) return;
+// asked: the member asked for the chooser at this card out (DOC 2000, changeAsked). Where it does not open, the card goes
+// back in as after every race (reinsertAfterChoice).
+async function cardCameOut(out, { asked = false } = {}) {
+  let opened = false;
+  try { opened = await cardOutOpen(out, asked); }
+  finally {
+    if (asked && !opened && !seatEnding() && !swapRun && !(chooser && chooser.isOpen()) && lobby) {
+      const l = lobby;
+      if (rd.empty && liveCard) refillWithRetry(l, liveCard).then((ok) => { if (ok && lobby === l) reinsertAfterChoice(); });
+      else reinsertAfterChoice();
+    }
+  }
+}
+async function cardOutOpen(out, asked) {
+  if (!chooser || !seatCalls || cardOutBusy || seatEnding() || swapRun || chooserAsking || chooser.isOpen() || state.otherHorse) return false;
+  if (!handoff || (!cardOutChooser(handoff.release) && !asked)) return false;
   const l = lobby;
   if (!out || out.lobby !== l || state.phase !== 'streaming' || !state.link.open || (state.newHorse && !state.newHorse.created) || !liveCard) return;
   cardOutBusy = true;
@@ -1362,11 +1383,22 @@ async function cardCameOut(out) {
     if (seatInput) { if (opened) seatInput.hold('card-out', false); else seatInput.unholdWhenIdle('card-out'); }
     inputChanged();
   }
+  return opened;
 }
 // Keep (or Escape): the panel closes; a card the page had taken out goes back (mp-seat.js chooserKeep).
 function chooserKeep() {
   if (chooser) chooser.close();
-  if (rd.empty && !seatEnding() && !swapRun && lobby && liveCard) { const l = lobby; refillWithRetry(l, liveCard).then((ok) => { if (seatEnding() || lobby !== l) return; say(ok ? SWAP_TEXT.done(horseNow()) : READER_STUCK_TEXT); }); }
+  if (rd.empty && !seatEnding() && !swapRun && lobby && liveCard) { const l = lobby; refillWithRetry(l, liveCard).then((ok) => { if (seatEnding() || lobby !== l) return; say(ok ? SWAP_TEXT.done(horseNow()) : READER_STUCK_TEXT); if (ok) reinsertAfterChoice(); }); }
+  else reinsertAfterChoice();
+}
+// A release that re-inserts (Rev D after its card out chooser, DOC 2000 after the chooser it was asked for or the
+// button opened; mp-seat.js reinsertAfterChoice): after Keep or a change the page puts the card back itself, timed from
+// the game's eject.
+function reinsertAfterChoice() {
+  if (!handoff || !REINSERT_RELEASES.has(handoff.release) || seatEnding() || !lobby || rd.in || rd.empty) return;
+  // After a change the card out record is gone (readerSwap): the new card goes back timed from that eject (phone lab p6).
+  const out = state.cardOut || (swapOutAt !== null ? { at: swapOutAt } : null);
+  if (out) autoReinsert({ ...out, lobby });
 }
 // The panel's Leave seat: the card back first (quietly), then the seat's own Leave.
 async function chooserLeaveSeat() {
@@ -1496,8 +1528,11 @@ function onReader(o) {
     // The game's own eject of the card the seat's lease holds now (its gen is that lease's).
     if (was && lobby && chain.of(Number.isSafeInteger(o.gen) ? o.gen : 0) === lobby) {
       state.cardOut = { at: Date.now(), gen: o.gen, lobby };
-      if (handoff && REINSERT_RELEASES.has(handoff.release)) autoReinsert(state.cardOut);
-      else cardCameOut(state.cardOut);
+      // The member asked for the chooser at this card out (DOC 2000's Change horse while the card was in the game).
+      const asked = !!changeAsked && changeAsked.lobby === lobby;
+      changeAsked = null;
+      if (handoff && REINSERT_RELEASES.has(handoff.release) && !cardOutChooser(handoff.release) && !asked) autoReinsert(state.cardOut);
+      else cardCameOut(state.cardOut, { asked });
     }
   }
   else if (o.ev === 'card-idle') rd.idle = true;
@@ -1518,10 +1553,17 @@ async function askHorses() {
   const ok = !!a && !a.network && a.status >= 200 && a.status < 300;
   return { a, view: ok ? chooserView(a.body, { currentName: state.newHorse && !state.newHorse.created ? '' : horseNow(), mode: 'change' }) : null };
 }
+// Change horse with the card in the game (mp-seat.js cardStillIn): on DOC 2000 the press is kept, and the game's eject
+// after this race opens the chooser; elsewhere the member finishes the game first.
+let changeAsked = null;
+function cardStillIn() {
+  if (handoff && changeAtCardOut(handoff.release) && lobby) { changeAsked = { lobby }; say(SWAP_TEXT.cardInAsked(horseNow())); return; }
+  say(SWAP_TEXT.cardIn(horseNow()));
+}
 async function askChangeHorse() {
   if (!chooser || !seatCalls || seatEnding() || swapRun || chooserAsking || chooser.isOpen()) return;
   if (!canChangeNow()) { say(CHANGE_NOT_YET_TEXT); return; }
-  if (cardInPlay()) { say(SWAP_TEXT.cardIn(horseNow())); return; }
+  if (cardInPlay()) { cardStillIn(); return; }
   chooserAsking = true;
   // From the press on the Insert button is kept from the game (mp-seat.js: a card that goes in while it is being
   // changed): the panel holds every input itself once it is open.
@@ -1534,7 +1576,7 @@ async function askChangeHorse() {
     try { r = await askHorses(); } catch { r = null; }
     if (seatEnding() || swapRun) return;
     if (msg.textContent === CHANGE_ASKING_TEXT) say(before);
-    if (cardInPlay()) { say(SWAP_TEXT.cardIn(horseNow())); return; }
+    if (cardInPlay()) { cardStillIn(); return; }
     const a = r ? r.a : null;
     if (!r || !r.view) { say(!a || a.network || a.status >= 500 ? SWAP_TEXT.lobbyUnreachable : refusalWords(a.body, a.status)); return; }
     if (!r.view.ok) { say(SWAP_FALLBACK_TEXT); return; }
@@ -1619,6 +1661,7 @@ async function readerSwap(l, co) {
   if (sendCtl(T.streamSwap, utf8(body))) swapWait.sent = true;
   const a = await answer;
   if (!a || a.ok !== true) { notePage(`card not changed (${String(a && a.why ? a.why : 'no answer').slice(0, 40)})`); return { ok: false, why: 'reader' }; }
+  swapOutAt = state.cardOut ? state.cardOut.at : Date.now();
   state.cardOut = null;
   rd.in = false; rd.idle = false; rd.empty = false;
   if (state.card) state.card.in = false;
@@ -1707,6 +1750,7 @@ async function changeToRun(pick) {
   if (run.newEnd) { leaseEnded(run.newEnd); return r; }
   const words = r.newHorse ? SWAP_TEXT.doneNew : SWAP_TEXT.done(pick.name);
   say(words);
+  reinsertAfterChoice();
   return { ...r, words };
 }
 // ---- PHONE LINK (PLAN 9.6; the lobby's api/room/phone-link): the cabinet seat's "load from your phone". The seat asks
