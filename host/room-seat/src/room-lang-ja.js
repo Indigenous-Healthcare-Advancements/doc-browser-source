@@ -136,6 +136,10 @@ export const JA = Object.freeze({
   'Going back to {0}.': '{0}に戻ります。',
   'Back to {0}': '{0}に戻る',
   'Back to the lobby': 'ロビーに戻る',
+  // The place in "Going back to {0}." and "Back to {0}" (room-seat-handoff.js wayBackWords): format check #21, 2026-12-10
+  // ("退席しました。the lobbyに戻ります。").
+  'the lobby': 'ロビー',
+  'the rooms': 'ルーム一覧',
   'Your horse is resting.': '馬は休養中です。',
   'This horse is resting.': 'この馬は休養中です。',
   'Try again in a few minutes.': '数分後にもう一度お試しください。',
