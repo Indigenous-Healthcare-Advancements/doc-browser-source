@@ -1513,9 +1513,10 @@ if (roomSeat && handoff) window.addEventListener('pagehide', leavePlace);
 // THE LOCKOUT FIX (lockout report row 3, 2026-12-09): a seat whose station was never its own (the room refused it, the
 // speed gate, the room restarted or the link dropped while it waited) closes its lease too, so the member's next
 // start is not refused "seated in another tab" for the lease's last two minutes. No race ran on it, so none is owed;
-// a write still owed holds it as for the Leave. Not after the lease itself ended, and not a horse change's end.
+// a write still owed holds it as for the Leave. Not after the lease itself ended, and not a horse change's end. Not a
+// room ticket refused as 'used' either: another page may hold this lease's seat (a duplicated tab), and its lease stays.
 function closeHook(why) {
-  const neverSeated = !stationMine && !state.leaseEnd && why !== 'swap' && !raceWatch.owed();
+  const neverSeated = !stationMine && !state.leaseEnd && why !== 'swap' && !raceWatch.owed() && state.refused !== 'used';
   if ((why !== 'left' && !neverSeated) || !lease || savesOwed() > 0) return;
   // The owed race's close went up already (finishRace's closeOwed answered): a second close would only be refused 'not
   // open' and logged as a false page error (review of doc-web #54).
