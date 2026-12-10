@@ -624,10 +624,10 @@ link.onmessage = (e) => {
     if (state.warm) {
       state.warm = false;
       if (seatInput) seatInput.unholdWhenIdle('warm');
-      if (settings) msg.textContent = `Seat ${settings.slot}. ${newHorseWaiting() ? NEW_HORSE_START_TEXT : NEXT_RACE_TEXT}`;
+      if (settings) msg.textContent = seatStartText();
     }
     // Seated: the boot line gives way to the seat start line (the station line may replace that one in turn).
-    else if (settings && msg.textContent === bootLine) msg.textContent = `Seat ${settings.slot}. ${newHorseWaiting() ? NEW_HORSE_START_TEXT : NEXT_RACE_TEXT}`;
+    else if (settings && msg.textContent === bootLine) msg.textContent = seatStartText();
     return;
   }
   if (m.type === 'card-ack') { state.cardAcks.push(m.verdict); return; }
@@ -1997,6 +1997,17 @@ function makeQueue(s, c) {
 // The horse the seat holds now, as the page names it: the name the lobby showed for it (the hand-off's, or the
 // chooser's after a change), the name its first save was given for a new horse, never an empty name.
 function horseNow() { return horseLabel({ horse_name: session ? session.name : '' }, state.newHorse && state.newHorse.name ? state.newHorse.name : null); }
+// THE SEAT START LINE. A card horse's card is in the member's hand at the start, as at a cabinet: the game waits at
+// "insert card" until Insert card is pressed (the board never presses it, lb-board-worker.js). The format pass read
+// that wait as the card not going in (FINDINGS #29, #34, #51: no run pressed it), and the old line ("You can enter the
+// next race.") never said to press it. So a seat with its card still out says the hand line, which cardNowIn takes
+// down the moment the card goes in. A new horse, or a card already in, keeps the old line.
+function seatStartText() {
+  const lead = `Seat ${settings.slot}.`;
+  if (newHorseWaiting()) return `${lead} ${NEW_HORSE_START_TEXT}`;
+  if (handoff && state.hasCard && !reader.in && !reader.empty) return `${lead} ${SWAP_TEXT.done(horseNow())}`;
+  return `${lead} ${NEXT_RACE_TEXT}`;
+}
 // A NEW HORSE whose first save has not landed yet (false for every seat with a card).
 function newHorseWaiting() { return newCard && !!state.newHorse && !state.newHorse.created; }
 // The game wrote the new horse's card (its save is in the queue): the buttons are off until it lands, so the horse
