@@ -450,4 +450,13 @@ export const JA = Object.freeze({
   'On': 'オン',
   'Off': 'オフ',
   'Cabinet': '筐体',
+  // Format pass 2026-12-09 (doc-lab format-check-1208 FINDINGS.md #18, #20, #28, #66, #71, #74).
+  'Seat {0}.': '{0}番席です。',
+  'Your game is starting.': 'ゲームを起動しています。',
+  'This takes 2 to 4 minutes.': '2から4分ほどかかります。',
+  'Waiting for the room; trying again in {0} s.': 'ルームを待っています。{0}秒後にもう一度試します。',
+  'The room refused this seat.': 'ルームがこの席を受け付けませんでした。',
+  'Play': '遊ぶ',
+  'Stay in my seat': '席に残る',
+  'Get me outta here!': '席を立つ！',
 });
