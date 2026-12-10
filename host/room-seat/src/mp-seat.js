@@ -295,6 +295,9 @@ const LEAVE_BEAT_MS = POST_MS;
 // refuses the race entry until then), so from the game's first card write until the save lands the seat's buttons do
 // nothing (seatInput.hold 'new-horse'), with one of these lines up. The hand-off's empty name is never shown.
 const NEW_HORSE_START_TEXT = 'New horse: make your horse in the game. It can race once it is saved.';
+// The boot line's words (bootLine below is the line as written, so the station line may replace it like the start line).
+const BOOT_TEXT = 'Your game is starting. This takes 2 to 4 minutes.';
+let bootLine = null;
 const NEW_HORSE_SAVING_TEXT = 'Saving your new horse. Your buttons are off until it is saved.';
 const NEW_HORSE_SAVED_TEXT = 'is saved. You can enter the next race.';
 // The saved line as it was put up (newHorseCreated): the seat's own line, which the station line may replace (P4 on
@@ -623,6 +626,8 @@ link.onmessage = (e) => {
       if (seatInput) seatInput.unholdWhenIdle('warm');
       if (settings) msg.textContent = `Seat ${settings.slot}. ${newHorseWaiting() ? NEW_HORSE_START_TEXT : NEXT_RACE_TEXT}`;
     }
+    // Seated: the boot line gives way to the seat start line (the station line may replace that one in turn).
+    else if (settings && msg.textContent === bootLine) msg.textContent = `Seat ${settings.slot}. ${newHorseWaiting() ? NEW_HORSE_START_TEXT : NEXT_RACE_TEXT}`;
     return;
   }
   if (m.type === 'card-ack') { state.cardAcks.push(m.verdict); return; }
@@ -1306,7 +1311,10 @@ function maybeStart() {
   card = null;
   leaveBtn.disabled = false;
   if (chooser && changeBtn) changeBtn.hidden = false; // Change horse, from here on (it says so itself while the seat is not seated yet)
-  msg.textContent = newCard ? `Seat ${s.slot} in room ${s.room}. ${NEW_HORSE_START_TEXT}` : `Seat ${s.slot} in room ${s.room}.`;
+  // The game boots for 2 to 4 minutes before the seat is playable; the line says so (format pass #74 and #78,
+  // 2026-12-09: a bare spinner and "Seat 1 in room 8d46bb7c." read as stuck). The room id is no longer shown to members.
+  bootLine = newCard ? `Seat ${s.slot}. ${BOOT_TEXT} ${NEW_HORSE_START_TEXT}` : `Seat ${s.slot}. ${BOOT_TEXT}`;
+  msg.textContent = bootLine;
 }
 
 // ONE CARD WRITE of the room seat's board. It joins the queue of ITS card's generation (room-lease-session.js): the
@@ -1344,7 +1352,7 @@ function paintStationLine() {
   if (on) raceWas.overAt = null;
   raceWas.on = on; if (on) raceWas.entered = !!c.entered;
   const cur = msg.textContent;
-  if (cur !== lineWritten && cur !== newHorseSavedLine && !isSeatStartLine(cur) && cur !== SWAP_TEXT.cardNowIn(horseNow())) return;
+  if (cur !== lineWritten && cur !== bootLine && cur !== newHorseSavedLine && !isSeatStartLine(cur) && cur !== SWAP_TEXT.cardNowIn(horseNow())) return;
   const line = stationLine({ name: horseNow(), cardIn: reader.in, raceOn: on, entered: raceWas.entered, overMs: raceWas.overAt === null ? null : Date.now() - raceWas.overAt });
   if (line === null || line === cur) return;
   // The saved line stays up until there is a race to speak of ("[name] is saved" says more than the bare card line).
@@ -1502,8 +1510,13 @@ function leavePlace() {
 }
 // A tab closed or sent elsewhere while the seat waits takes the same way.
 if (roomSeat && handoff) window.addEventListener('pagehide', leavePlace);
+// THE LOCKOUT FIX (lockout report row 3, 2026-12-09): a seat whose station was never its own (the room refused it, the
+// speed gate, the room restarted or the link dropped while it waited) closes its lease too, so the member's next
+// start is not refused "seated in another tab" for the lease's last two minutes. No race ran on it, so none is owed;
+// a write still owed holds it as for the Leave. Not after the lease itself ended, and not a horse change's end.
 function closeHook(why) {
-  if (why !== 'left' || !lease || savesOwed() > 0) return;
+  const neverSeated = !stationMine && !state.leaseEnd && why !== 'swap' && !raceWatch.owed();
+  if ((why !== 'left' && !neverSeated) || !lease || savesOwed() > 0) return;
   // The owed race's close went up already (finishRace's closeOwed answered): a second close would only be refused 'not
   // open' and logged as a false page error (review of doc-web #54).
   if (state.raceFinish && state.raceFinish.closing !== null) return;

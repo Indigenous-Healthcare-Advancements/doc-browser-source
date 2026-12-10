@@ -54,6 +54,9 @@ export function sentenceJa(s, table = TABLE, depth = 0) {
   for (const p of table.patterns) {
     const m = p.re.exec(s);
     if (!m) continue;
+    // A filled-in part never runs past the end of a sentence: 'Seat {0} in room {1}.' must not swallow the New horse
+    // sentence after it (format pass finding #18, 2026-12-09); such a message is translated a sentence at a time.
+    if (m.slice(1).some((v) => v !== undefined && sentences(v).length > 1)) continue;
     return p.ja.replace(/\{(\d)\}/g, (_, d) => {
       const v = m[p.order.indexOf(Number(d)) + 1];
       if (v === undefined) return '';
@@ -71,6 +74,14 @@ export function sentenceJa(s, table = TABLE, depth = 0) {
 export function toJa(text, table = TABLE) {
   const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
   if (!t || /[぀-ヿ一-龯]/.test(t)) return '';
+  const ja = messageJa(t, table);
+  if (ja) return ja;
+  // Emoji are decoration, not words: a line with no entry is tried again without them (finding #28, 2026-12-09).
+  const plain = t.replace(/[\p{Extended_Pictographic}\p{Variation_Selector}\p{Join_Control}]/gu, '').replace(/\s+/g, ' ').trim();
+  return plain && plain !== t ? messageJa(plain, table) : '';
+}
+
+function messageJa(t, table) {
   const whole = sentenceJa(t, table);
   if (whole !== null) return whole;
   const out = [];

@@ -348,6 +348,9 @@ html.room-ja [data-ja]::before { content: attr(data-ja); display: block; font-si
 html.room-ja [data-ja] { font-size: .92em; }
 html.room-ja [data-ja] [data-ja] { font-size: 1em; }
 html.room-ja button[data-ja]::before { font-size: 1.05em; margin-bottom: .05em; }
+/* The chooser's and the seat dialogs' buttons: the Japanese on its own line above the English, whatever the button's
+   own display (format pass #20 and #36, 2026-12-09: "新しい馬で続けるKeep your new horse" ran on one line). */
+html.room-ja #horse-acts > button[data-ja], html.room-ja .seat-dlg button[data-ja] { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 </style>
 </head>
 <body>
