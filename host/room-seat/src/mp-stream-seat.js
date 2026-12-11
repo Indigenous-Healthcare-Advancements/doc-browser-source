@@ -1115,12 +1115,20 @@ setInterval(() => {
 // ---- the lobby's way back ----
 // The seat is over (its Leave, the room's end, a lost link or the lease's end): land what can be landed, close the
 // lease on its own Leave only (the room server closes it when the room ended the seat), then back to the lobby.
+// THE LOCKOUT FIX (lockout report row 3; the browser seat's closeHook, mp-seat.js): a seat whose station was never its
+// own (the room refused it, the room restarted or the link dropped while it waited) closes its lease too, so the
+// member's next start is not refused "seated in another tab" for the lease's last two minutes. No race ran on it, so
+// none is owed; a save still owed holds the close (lobby.leave). Not after the lease itself ended, not during a horse
+// change, and not a room ticket refused as 'used' (another page may hold this lease's seat).
+const neverSeated = () => !state.taken && !state.leaseEnd && !swapRun && state.refused !== 'used';
 let goneBack = false;
 async function backToLobby(words, { close = false } = {}) {
   if (!handoff || goneBack) return;
   goneBack = true;
   leavePlace();
   markEndNote(close);
+  // The lobby's end note stays the seat's own (a refusal is not a Leave); only the lease close follows neverSeated.
+  const closeLease = close || neverSeated();
   // A new horse whose first save was refused: its card stays in the stash for the staff (mp-seat.js NEW_HORSE_KEPT_TEXT).
   const kept = state.newHorse && !state.newHorse.created && state.newHorse.refused;
   if (kept) say(NEW_HORSE_WORDS.kept); else if (words) say(words);
@@ -1130,7 +1138,7 @@ async function backToLobby(words, { close = false } = {}) {
     // Every lease of the visit (Change horse): the lease playing now as before, and each earlier one lands what it can
     // (the lobby ended those in the swap: no beat, no close; what is left stays in the stash for the late save).
     const older = chain.all().filter((l) => l !== lobby).map((l) => l.endDrain(LEAVE_DRAIN_MS).catch(() => null));
-    if (close) { const r = await lobby.leave(); state.lobbyLeave = r; } else state.lobbyEnd = await lobby.endDrain();
+    if (closeLease) { const r = await lobby.leave(); state.lobbyLeave = r; } else state.lobbyEnd = await lobby.endDrain();
     await Promise.all(older);
   }
   if (facadeOn) { facadeTell('end', { text: msg.textContent || '', returnPath: handoff.return_path }); return; }
