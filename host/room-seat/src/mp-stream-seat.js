@@ -216,7 +216,7 @@ function onWrite(w) {
     if (own === lobby && !state.otherHorse) liveCard = b64(w.bytes);
     if (!own.write(w.n, w.bytes)) state.writes.dup++;
     // A card the game writes is in the game (mp-seat.js roomCardWrite); a late write of the gen that came out is not.
-    if (own === lobby && !rd.in && !rd.empty && !(state.cardOut && state.cardOut.lobby === lobby && state.cardOut.gen === g)) { rd.in = true; rd.idle = false; if (state.card) state.card.in = true; }
+    if (own === lobby && !rd.in && !rd.empty && !(state.cardOut && state.cardOut.lobby === lobby && state.cardOut.gen === g)) { rd.in = true; rd.idle = false; if (state.card) state.card.in = true; cardWentIn(); }
     return;
   }
   state.writes.got++;
@@ -278,7 +278,7 @@ function onPort(e) {
     state.taken = true;
     state.takenAt = Date.now();
     state.phase = 'streaming';
-    say(state.newHorse && !state.newHorse.created ? NEW_HORSE_WORDS.start : 'Your station is yours. Play!');
+    say(state.newHorse && !state.newHorse.created ? NEW_HORSE_WORDS.start : cardInHand() ? handLine() : 'Your station is yours. Play!');
   } else if (h.type === T.streamWrite) {
     const w = decodeStreamWrite(body);
     if (w) onWrite(w);
@@ -1517,6 +1517,13 @@ const SWAP_ANSWER_MS = 15000;
 const CARD_SETTLE_MS = 2000;
 const TICKET_MARGIN_MS = 5000;
 const horseNow = () => curName || 'your horse';
+// THE HAND LINE ON A PHONE (format check #29, John's phone 2026-12-11): a computer seat says "[name] is in your hand.
+// Press Insert card to put it in." while its card waits at the game's insert card screen (mp-seat.js seatStartText);
+// a phone seat said only "Your station is yours. Play!", so nothing told the player to press the card button. Now a
+// card horse whose card is still out gets the same line, and the card going in replaces it, as on a computer.
+const cardInHand = () => !!(state.card && state.card.has) && !rd.in && !rd.empty;
+const handLine = () => SWAP_TEXT.done(horseNow());
+function cardWentIn() { if (msg.textContent === handLine()) say(SWAP_TEXT.cardNowIn(horseNow())); }
 const cardInPlay = () => rd.in && !rd.idle;
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 function onReader(o) {
@@ -1529,7 +1536,7 @@ function onReader(o) {
   }
   if (Number.isSafeInteger(o.gen)) topGen = Math.max(topGen, o.gen);
   // (A press on the reader the page emptied puts no card in the game: mp-seat.js ignores it the same way.)
-  if (o.ev === 'card-in') { if (rd.empty) return; rd.in = true; rd.idle = false; if (state.card) state.card.in = true; }
+  if (o.ev === 'card-in') { if (rd.empty) return; rd.in = true; rd.idle = false; if (state.card) state.card.in = true; cardWentIn(); }
   else if (o.ev === 'card-out') {
     const was = rd.in;
     rd.in = false; rd.idle = false; rd.outAt = performance.now(); if (state.card) state.card.in = false;
