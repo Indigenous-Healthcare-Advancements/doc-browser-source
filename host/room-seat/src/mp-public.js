@@ -58,6 +58,15 @@ export const isTailnetIPv4Literal = (x) => typeof x === 'string' && parseIPv4(x)
 // "x.examplets.net" are not tailnet names.
 const TSNET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+\.ts\.net$/;
 export const isTsNetHostName = (h) => isHostName(h) && TSNET_RE.test(h);
+// MEMBER AND HOME HOSTS (doc-ops plans/2026-12-11-all-in-one/HOME-ADDRESS.md; review 2026-12-13, finding 1): a home
+// network's private ranges, 10/8, 172.16/12 and 192.168/16 (never loopback or link-local). A member host's room names
+// its own addresses there, so a seat in the same house links directly; a host seat (the site's meta doc-room-lan)
+// takes them. Every other policy: unchanged.
+const HOME_LAN_NETS = [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16]].map(([n, b]) => ({ net: parseIPv4(n), mask: (0xffffffff << (32 - b)) >>> 0 }));
+export function isHomeLanIPv4(addr) {
+  const ip = parseIPv4(String(addr || '').replace(/^::ffff:/, ''));
+  return ip !== null && HOME_LAN_NETS.some((r) => ((ip & r.mask) >>> 0) === r.net);
+}
 const TYPES = new Set(['host', 'srflx', 'prflx', 'relay']);
 const ICE_URL_RE = /^(stun|turn|turns):([a-z0-9.-]+)(?::(\d{1,5}))?(\?transport=(udp|tcp))?$/i;
 const iceUrlOk = (u) => {
@@ -121,15 +130,23 @@ function scrubSdpLine(l) {
 //   exactly the public policy as before.
 // Without tailnetIp, and for a seat on any other host, every rule below is
 // the plain public one (tailnet is false, and the tailnet terms drop out).
-export function createPublicPolicy({ role, signalHosts = [], iceServers = [], publicIp = null, tailnetIp = null } = {}) {
+// memberHost (room only, with tailnetIp): a member or home host's room. It also names its host candidates on home LAN
+//   addresses and its public address as its STUN finds it (a home connection's address changes, so no pin), and takes
+//   home LAN addresses from a seat. lan (seat only): a host's seat (the site says so); it also takes home LAN addresses
+//   from the room. The seat still sends no host candidate of its own.
+export function createPublicPolicy({ role, signalHosts = [], iceServers = [], publicIp = null, tailnetIp = null, memberHost = false, lan = false } = {}) {
   if (role !== 'room' && role !== 'seat') throw new Error('public policy: role must be room or seat');
   if (publicIp !== null && !isPublicIPv4Literal(publicIp)) throw new Error('public policy: publicIp must be a global IPv4 address (a plain dotted quad)');
   if (tailnetIp !== null && (role !== 'room' || !isTailnetIPv4Literal(tailnetIp))) throw new Error('public policy: tailnetIp is a room\'s own tailnet address (100.64.0.0/10, a plain dotted quad)');
   const hosts = (Array.isArray(signalHosts) ? signalHosts : [signalHosts]).map((h) => String(h || '').toLowerCase()).filter(isHostName);
   if (role === 'seat' && !hosts.length) throw new Error('public policy: a seat needs its signal host');
+  if (memberHost === true && (role !== 'room' || tailnetIp === null)) throw new Error('public policy: memberHost is a tailnet room\'s');
+  if (lan === true && role !== 'seat') throw new Error('public policy: lan is a seat\'s');
+  const lanOk = memberHost === true || lan === true;
   const tailnet = role === 'room' ? tailnetIp !== null : hosts.every(isTsNetHostName);
-  const addrOk = tailnet ? (a) => isGlobalIPv4(a) || isTailnetIPv4(a) : isGlobalIPv4;
-  const candidate = tailnet ? (line) => { const c = parseCandidate(line); return !!c && c.protocol === 'udp' && TYPES.has(c.type) && addrOk(c.address); } : publicCandidate;
+  const baseOk = tailnet ? (a) => isGlobalIPv4(a) || isTailnetIPv4(a) : isGlobalIPv4;
+  const addrOk = lanOk ? (a) => baseOk(a) || isHomeLanIPv4(a) : baseOk;
+  const candidate = tailnet || lanOk ? (line) => { const c = parseCandidate(line); return !!c && c.protocol === 'udp' && TYPES.has(c.type) && addrOk(c.address); } : publicCandidate;
   // The room's own addresses: what it may name, and never takes from a peer.
   const own = (a) => (publicIp !== null && a === publicIp) || (tailnetIp !== null && a === tailnetIp);
   // What this end filtered from what it sends, by reason (count only). In
@@ -147,19 +164,26 @@ export function createPublicPolicy({ role, signalHosts = [], iceServers = [], pu
     // The lab tailnet room names one host candidate, on tailnetIp; its other
     // host candidates (LAN, other adapters) are expected there, so they count
     // as other, not as the public mode's IP handling alarm.
-    if (c && c.type === 'host' && !(tailnetIp !== null && c.address === tailnetIp)) { if (tailnetIp !== null) filtered.other++; else filtered.host++; return null; }
+    // A member host's room also names host candidates on its home LAN addresses (memberHost).
+    const hostOk = c && c.type === 'host' && ((tailnetIp !== null && c.address === tailnetIp) || (memberHost === true && isHomeLanIPv4(c.address)));
+    if (c && c.type === 'host' && !hostOk) { if (tailnetIp !== null) filtered.other++; else filtered.host++; return null; }
     if (!candidate(line)) { filtered.other++; return null; }
-    if ((publicIp !== null || tailnetIp !== null) && !own(c.address)) { filtered.pinMiss++; return null; }
+    // The pin: a member host's room keeps it for its tailnet address and its LAN host candidates are named as above; its
+    // public (srflx) address is whatever its STUN finds, unless a fixed publicIp is configured.
+    const unpinned = memberHost === true && (hostOk || (publicIp === null && c.type === 'srflx' && isGlobalIPv4(c.address)));
+    if ((publicIp !== null || tailnetIp !== null) && !own(c.address) && !unpinned) { filtered.pinMiss++; return null; }
     const out = String(line).replace(/ raddr \S+/g, ' raddr 0.0.0.0').replace(/ rport \d+/g, ' rport 0');
     if (/ raddr (?!0\.0\.0\.0(?: |$))/.test(out)) { filtered.raddr++; return null; }
     return out;
   };
   // What this end takes: never a candidate naming its own public address
   // (a peer could aim the room's checks at its own or its router's ports).
-  const remoteCandidate = (line) => candidate(line) && !own(parseCandidate(line).address);
+  // A member host's room never takes a LAN address from a seat (review 2026-12-13 host-reach: a seated member could
+  // aim the host PC's checks at the host's own network); a same-house seat sends none and pairs peer reflexive (pairOk).
+  const remoteCandidate = (line) => candidate(line) && !own(parseCandidate(line).address) && !(memberHost === true && isHomeLanIPv4(parseCandidate(line).address));
   return {
     public: true,
-    list: tailnet ? ['global unicast IPv4', 'tailnet 100.64.0.0/10'] : ['global unicast IPv4'],
+    list: [...(tailnet ? ['global unicast IPv4', 'tailnet 100.64.0.0/10'] : ['global unicast IPv4']), ...(lanOk ? ['home LAN 10/8, 172.16/12, 192.168/16'] : [])],
     iceServers: cleanIceServers(iceServers),
     hasIp: addrOk,
     // The selected pair (mp-rtc.js, from getStats). This end's own side is

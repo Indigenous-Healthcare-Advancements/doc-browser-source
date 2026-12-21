@@ -167,7 +167,10 @@
   .docbtn:active { transform: translate(-50%, -50%) scale(0.94); filter: brightness(1.25); }
   .docbtn .dm-txt { font-size: 15px; letter-spacing: 0.5px; line-height: 1; }
   .docbtn .dm-card { width: 62%; height: auto; }
-  /* No horse artwork here (no image assets): in the cabinet skin Hold and Whip carry their word, as printed on the
+  /* CLASSIC skin (John R Reeves III, MHA, 2026-12-16): the cabinet's buttons with the deck's horse-and-jockey artwork on
+     Hold and Whip (src/pad), as the phone seat draws them. */
+  .docbtn .dm-art { width: 84%; height: 84%; object-fit: contain; pointer-events: none; -webkit-user-drag: none; user-select: none; }
+  /* In the cabinet skin Hold and Whip carry their word, as printed on the
      deck, a little larger than the cabinet seat's caption. */
   .docbtn .dm-word { font-size: 16px; line-height: 1; letter-spacing: 1px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); max-width: 92%; overflow: hidden; }
   .docbtn .dm-word:lang(ja) { letter-spacing: 0; font-size: 18px; }
@@ -185,19 +188,6 @@
   .docbtn.hold { border-radius: 50%; background: linear-gradient(180deg, #3cc06a, #1d7a3f); }
   .docbtn.whip { border-radius: 50%; background: linear-gradient(180deg, #f05a5a, #a81f1f); }
   .docbtn.card { border-radius: 10px; background: linear-gradient(180deg, #f4f7f9, #c9d2d8); color: #0e6b72; }
-  /* CLASSIC skin: flat translucent rounded caps with the word, gold on press, Whip red and Hold green. */
-  .docpad.classic .docbtn { border: 0; border-radius: 12px; background: rgba(28, 36, 44, 0.65); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); color: #fff; }
-  .docpad.classic .docbtn:active { background: rgba(216, 166, 48, 0.9); color: #1a1408; filter: none; }
-  .docpad.classic .docbtn.dpad { filter: none; }
-  .docpad.classic .docbtn.dpad .dm-arrow { width: 52%; height: 52%; }
-  .docpad.classic .docbtn.dpad .dm-arrow polygon { stroke: none; }
-  .docpad.classic .docbtn.whip { background: rgba(168, 31, 31, 0.92); }
-  .docpad.classic .docbtn.whip:active { background: rgba(240, 90, 90, 0.95); color: #1a1408; }
-  .docpad.classic .docbtn.hold { background: rgba(29, 122, 63, 0.92); }
-  .docpad.classic .docbtn.hold:active { background: rgba(88, 210, 130, 0.95); color: #10240f; }
-  .docpad.classic .docbtn .dm-word { font-size: 17px; letter-spacing: 1px; }
-  .docpad.classic .docbtn .dm-word:lang(ja) { font-size: 18px; letter-spacing: 0; }
-  .docpad.classic .docbtn .dm-txt { font-size: 14px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
   /* Arrange mode: the buttons are drag handles and press nothing. */
   .docpad.arranging .docbtn { cursor: grab; filter: saturate(0.75); outline: 2px dashed rgba(216, 166, 48, 0.9); outline-offset: 3px; }
   .docpad.arranging .docbtn.lifted { cursor: grabbing; filter: none; z-index: 2; transform: translate(-50%, -50%) scale(1.14); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6); outline-color: #d8a630; }
@@ -210,9 +200,12 @@
     position: fixed; z-index: 6; left: 50%; transform: translateX(-50%); top: 14px;
     display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 16px; border-radius: 12px;
     width: min(92vw, 420px); box-sizing: border-box; text-align: center; color: #eee;
+    max-height: calc(100vh - 28px); overflow-y: auto; overscroll-behavior: contain;
     border: 1px solid #444; background: rgba(12, 16, 22, 0.92); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
   }
   .padarrange small { color: #aaa; }
+  .padarrange-top { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+  .padarrange-top .pa-done { padding: 6px 16px; font-size: 13px; font-weight: 700; }
   .padarrange button { font: inherit; color: #eee; background: #2a2a2a; border: 1px solid #444; border-radius: 8px; cursor: pointer; }
   .padarrange-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
   .padarrange-row button { padding: 7px 14px; font-size: 13px; font-weight: 600; }

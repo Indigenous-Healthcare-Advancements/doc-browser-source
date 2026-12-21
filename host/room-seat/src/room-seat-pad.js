@@ -67,14 +67,19 @@ export function faceOf(action, lang, style) {
     case 'right': return arrow('right', 'Right');
     case 'a': return { cls: 'ok', label: 'OK', body: 'text', text: 'OK' };
     case 'start': return { cls: 'start', label: 'Start', body: 'text', text: 'START' };
-    case 'card': return style === 'classic' ? { cls: 'card', label: 'Insert card', body: 'text', text: 'CARD' } : { cls: 'card', label: 'Insert card', body: 'card' };
-    case 'b': return { cls: 'hold', label: w.hold, body: 'word', text: w.hold };
-    case 'whip': return { cls: 'whip', label: w.whip, body: 'word', text: w.whip };
+    case 'card': return { cls: 'card', label: 'Insert card', body: 'card' };
+    // Cabinet: the round buttons with the deck's word. Classic: the deck's own horse-and-jockey artwork, the phone
+    // seat's (doc-arcade SeatPad.tsx; John R Reeves III, MHA, 2026-12-16: "classic should be the horse icon buttons").
+    case 'b': return style === 'classic' ? { cls: 'hold', label: w.hold, body: 'art', art: 'hold' } : { cls: 'hold', label: w.hold, body: 'word', text: w.hold };
+    case 'whip': return style === 'classic' ? { cls: 'whip', label: w.whip, body: 'art', art: 'whip' } : { cls: 'whip', label: w.whip, body: 'word', text: w.whip };
     default: return null;
   }
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+// The Hold and Whip artwork (src/pad/README.md), beside this module wherever the page is served from.
+const artUrl = (n) => { try { return new URL(`./pad/${n}.png`, import.meta.url).href; } catch { return `./src/pad/${n}.png`; } };
+const PAD_ART = Object.freeze({ hold: artUrl('hold'), whip: artUrl('whip') });
 
 export function createRoomSeatPad({
   doc = globalThis.document, win = globalThis.window, storage, parent, picture = null, chrome = [], lang = 'en',
@@ -122,6 +127,13 @@ export function createRoomSeatPad({
       s.append(svg('rect', { x: 5, y: 6, width: 14, height: 2.4, rx: 1.2, fill: 'currentColor' }));
       s.append(svg('rect', { x: 5, y: 11, width: 9, height: 2.4, rx: 1.2, fill: 'currentColor' }));
       b.append(s);
+    } else if (f.body === 'art') {
+      const img = el('img', 'dm-art');
+      img.src = PAD_ART[f.art];
+      img.alt = '';
+      img.setAttribute('aria-hidden', 'true');
+      img.draggable = false; // arrange is press and hold: a native image drag would fight it
+      b.append(img);
     } else if (f.body === 'word') {
       const w = el('span', 'dm-word', f.text);
       w.setAttribute('lang', lang);
@@ -257,7 +269,15 @@ export function createRoomSeatPad({
   let parts = null;
   function buildPanel() {
     panel.replaceChildren();
-    panel.append(el('b', '', 'Press and hold a button, then drag it'));
+    // Done at the top as well as the foot: in a small panel (DOC @ Home's party screen) the foot can sit below the
+    // fold, and arranging must never be a place with no way out (John R Reeves III, MHA, 2026-12-16).
+    const top = el('div', 'padarrange-top');
+    top.append(el('b', '', 'Press and hold a button, then drag it'));
+    const done = el('button', 'pa-done', 'Done');
+    done.type = 'button';
+    done.addEventListener('click', () => setArranging(false));
+    top.append(done);
+    panel.append(top);
     const note = el('small', '');
     panel.append(note);
     const st = el('div', 'padstyle');

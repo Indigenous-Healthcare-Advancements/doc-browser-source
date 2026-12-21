@@ -120,10 +120,21 @@ async function selectedPair(pc) {
 //     renegotiation); onRecv may order the codecs (the room, the answerer, sends with the offer's first codec);
 //   room role: { onRemote(pc), onAnswered(pc) } is called after the seat's offer is set (to choose the codec, set the
 //     transceivers to send-only and attach the tracks) and after the answer is set (to cap the bitrate).
+// THE RELAY-ONLY SWITCH (lab, 2026-12-14): a seat whose page has localStorage 'doc.relayOnly' = '1' links through the
+// relay only, as a phone on cellular would, so the outside path can be tested from inside a host's own network. Only
+// for a seat with a TURN server in its set (the public policy); a LAN seat has none and is never changed.
+export function relayOnlyWanted(iceServers, store = globalThis.localStorage) {
+  try {
+    if (!store || store.getItem('doc.relayOnly') !== '1') return false;
+    return iceServers.some((x) => x && [].concat(x.urls || []).some((u) => /^turns?:/.test(String(u))));
+  } catch { return false; }
+}
+
 export function createPeerLink({ role, allow, signal, port, slot, log = () => {}, netem = null, media = null }) {
   // LAN policy: no ICE servers ever. Public policy (mp-public.js, M3 W2):
   // the seat's short-lived STUN and TURN from its ticket, the room's STUN.
-  const pc = new RTCPeerConnection({ iceServers: Array.isArray(allow.iceServers) ? allow.iceServers : [], iceCandidatePoolSize: 0 });
+  const ice = Array.isArray(allow.iceServers) ? allow.iceServers : [];
+  const pc = new RTCPeerConnection({ iceServers: ice, iceCandidatePoolSize: 0, ...(role === 'seat' && relayOnlyWanted(ice) ? { iceTransportPolicy: 'relay' } : {}) });
   // What this end sends may be held to a stricter rule than what it takes.
   // localLine (public policy) may also rewrite the line it lets through.
   const localLine = (line) => (allow.localLine ? allow.localLine(line) : (allow.localCandidate ? allow.localCandidate(line) : allow.candidate(line)) ? line : null);

@@ -268,11 +268,13 @@ export function createSeatLease({
      * close leaves the lease to expire, as before); one retry for a network error with no answer.
      * { ok, status, code }.
      */
-    async close() {
+    async close(reason = null) {
       if (state === 'ended' || state === 'new' || stats.closeSent) return { ok: false, status: 0, code: 'not open' };
       stats.closeSent = true;
       if (state === 'beating') { state = 'stopped'; if (timer !== null) { clearTimer(timer); timer = null; } }
-      const ask = { action: 'close', lease_id: handoff.lease_id };
+      // reason 'abandon' (DOC @ Home 0.9.6, item 9): a close of the page's own, not the member's Leave (the lobby records
+      // no reason as seat_closed, the one an unmade New horse is charged for). Only 'abandon' is ever sent.
+      const ask = { action: 'close', lease_id: handoff.lease_id, ...(reason === 'abandon' ? { reason: 'abandon' } : {}) };
     let r = await post(timeoutMs, ask, { keepalive: true });
     if (r.network && !r.timeout) r = await post(timeoutMs, ask, { keepalive: true });
       const body = r && r.body ? r.body : {};

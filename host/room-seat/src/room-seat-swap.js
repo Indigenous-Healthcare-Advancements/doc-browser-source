@@ -108,6 +108,96 @@ export function stationLine({ name, cardIn = false, raceOn = false, entered = fa
   return base;
 }
 /** The lines the page puts up when the station is the seat's ("Seat 1 in room r1.", "Seat 1. You can enter the next race."): stationLine may replace them, and nothing else that is not its own. */
+// A NEW HORSE's first line, the steps for its version (DOC @ Home 0.9.6, doc-lab NEWHORSE-FINDINGS-1221: players
+// waited at the title screen, not knowing the game makes the horse). Rev C, Rebalanced and Rev D: Start on the title
+// screen opens the sire screen, then the dam, then "Name your horse" (a letter grid ending in End; tester/README, the
+// first new horse 2026-11-27). DOC '99 and DOC 2000 show the same sire and dam offer with a katakana name grid (its
+// last key's label is not checked, so the line does not name it). DOC II's screens are not walked yet: its line says
+// to follow the game. Any other release keeps the general line.
+export const NEW_HORSE_STEPS = Object.freeze({
+  cabinet: 'New horse: press Start on the game\'s title screen, choose a sire and then a dam, then type its name and choose End.',
+  jp: 'New horse: press Start on the game\'s title screen, choose a sire and then a dam, then type its name.',
+  // DOC II's name grid (0.9.6 version test): the letter under the cursor shows in the name box before it is typed,
+  // and End does nothing until the name has 2 letters; the game says neither, so the line does.
+  doc2: 'New horse: press Start on the game\'s title screen, then follow the game\'s steps to make your horse. A name needs at least 2 letters, and the letter under the cursor is only added when you press OK.',
+  any: 'New horse: make your horse in the game.',
+});
+export const NEW_HORSE_SAVED_LATER = 'It can race once it is saved.';
+export function newHorseStartText(release) {
+  const r = String(release || '');
+  const steps = r === 'revc' || r === 'revcb' || r === 'revcb2' || r === 'revd' ? NEW_HORSE_STEPS.cabinet
+    : r === 'doc99' || r === 'doc2k' ? NEW_HORSE_STEPS.jp
+      : r === 'doc2' || r === 'doc2en' ? NEW_HORSE_STEPS.doc2 : NEW_HORSE_STEPS.any;
+  return `${steps} ${NEW_HORSE_SAVED_LATER}`;
+}
+// AFTER A NEW HORSE'S FIRST SAVE (DOC @ Home 0.9.6; live test 2026-12-21: the saved DOC II English horse sat out
+// until the player pressed I): the page presses Insert card for it when the game is back at its card screen (STATE 0)
+// with the card still in the seat's reader, nothing else is putting it back, no chooser is open and the game has not
+// given the card back (that is the card-out chooser's, or DOC 2000 and Rev D's own re-insert).
+// AFTER THE GAME'S OWN SCREENS (review 2 of #124): DOC II reads STATE 0 all through its creation screens (no card
+// session), so STATE 0 alone is not the card screen. The press waits for QUIET: no card write and no key or button of
+// the player's for NEW_HORSE_INSERT_QUIET_MS (the creation screens take presses; the card screen waits for the card).
+// One run (NEW_HORSE_INSERT_TRIES), itself bounded (NEW_HORSE_INSERT_LIMIT: 2 presses, 45 s, stopped by the player's own
+// key or button), only within NEW_HORSE_INSERT_WINDOW_MS of the save; then the player's own Insert card is the way.
+export const NEW_HORSE_INSERT_AFTER_MS = 4000;
+export const NEW_HORSE_INSERT_QUIET_MS = 8000;
+export const NEW_HORSE_INSERT_TRIES = 1;
+// The one run the watch starts (mp-seat.js and mp-stream-seat.js autoReinsert's limit): at most 2 presses, within 45 s.
+export const NEW_HORSE_INSERT_LIMIT = Object.freeze({ presses: 2, ms: 45_000 });
+// DOC II KEEPS ITS NEW HORSE (version test 2026-12-21, 3 of 3: doc2, doc2en and a home host): right after a new horse's
+// first save the game's paddock menu opens on Quit (やめる) with its timer running, and the timer takes Quit, so the game
+// gives the brand-new card back. That first card out is not the member's "Which horse next?": the page puts the card
+// straight back in (runNewHorseKeep below: the bounded insert, NEW_HORSE_INSERT_LIMIT, now and at the next entry), for
+// the first card out within NEW_HORSE_KEEP_MS of the save. It never opens the chooser (retest of build 2).
+export const NEW_HORSE_KEEP_RELEASES = Object.freeze(['doc2', 'doc2en']);
+export const NEW_HORSE_KEEP_MS = 120_000;
+export function newHorseKeepAtCardOut({ release, createdAt, kept, asked = false, now = Date.now() }) {
+  return !asked && !kept && NEW_HORSE_KEEP_RELEASES.includes(String(release || '')) && Number.isFinite(createdAt) && now - createdAt >= 0 && now - createdAt <= NEW_HORSE_KEEP_MS;
+}
+// THE KEEP'S TWO ROUNDS (retest of build 2, 2026-12-21, home host DOC II EN): the game's menu timer can give the new
+// card back just as the race's entry closes, so the bounded insert right after the eject is not taken, and opening
+// "Which horse next?" then asked the member about a horse they had just made. So the keep tries twice: at once (the
+// entry may still be open), then at the next race's PHASE 1 (the entry, timed as DOC 2000's re-insert is). It stops
+// at the member's own key or button, a chooser, a change or the seat's end. If neither round takes, the page says
+// "Press Insert card" (the help line), never the chooser. insert(phase1At): one bounded run (null: now), true when
+// the game took the card; nextEntry(ms): the next PHASE 1's time, or null; going(): still this keep's to run.
+export const NEW_HORSE_KEEP_NEXT_ENTRY_MS = 360_000;
+export async function runNewHorseKeep({ insert, nextEntry, going }) {
+  if (await insert(null)) return 'in';
+  if (!going()) return 'stopped';
+  const p1 = await nextEntry(NEW_HORSE_KEEP_NEXT_ENTRY_MS);
+  if (!going()) return 'stopped';
+  if (p1 === null) return 'no entry';
+  if (await insert(p1)) return 'in';
+  return going() ? 'not taken' : 'stopped';
+}
+export const NEW_HORSE_INSERT_WINDOW_MS = 180_000;
+export function newHorseInsertDue({ ended, hasCard, gameState, reinserting, cardGivenBack, chooserOpen, quietMs = Infinity }) {
+  return !ended && !!hasCard && gameState === 0 && !reinserting && !cardGivenBack && !chooserOpen && quietMs >= NEW_HORSE_INSERT_QUIET_MS;
+}
+/**
+ * The watch both seat pages run after a new horse's first save: every pollMs it reads the seat (read(): the fields of
+ * newHorseInsertDue, quietMs included) and calls fire() when due, at most NEW_HORSE_INSERT_TRIES times, the next try
+ * no sooner than a new quiet spell after the last; it stops at the window's end, at stop(), or when read() says ended.
+ */
+export function newHorseInsertWatch({ read, fire, now = Date.now, setTimer = setInterval, clearTimer = clearInterval, pollMs = 1000, startAt = null }) {
+  const t0 = startAt ?? now();
+  let tries = 0, lastFire = -Infinity, timer = null;
+  const stop = () => { if (timer !== null) { clearTimer(timer); timer = null; } };
+  const step = () => {
+    const t = now();
+    if (t - t0 > NEW_HORSE_INSERT_WINDOW_MS || tries >= NEW_HORSE_INSERT_TRIES) { stop(); return; }
+    if (t - t0 < NEW_HORSE_INSERT_AFTER_MS) return;
+    const s = read();
+    if (!s || s.ended) { stop(); return; }
+    if (t - lastFire < NEW_HORSE_INSERT_QUIET_MS) return;
+    if (!newHorseInsertDue(s)) return;
+    tries++; lastFire = t;
+    try { fire(); } catch { /* the page's own press reports itself */ }
+  };
+  timer = setTimer(step, pollMs);
+  return { stop, step, tries: () => tries };
+}
 // The seat start line's second sentence (mp-seat.js puts it up; isSeatStartLine matches it). One constant, alone on
 // its own line, so the words live in one place.
 export const NEXT_RACE_TEXT =

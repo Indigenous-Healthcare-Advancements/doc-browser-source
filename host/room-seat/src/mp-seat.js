@@ -47,7 +47,7 @@ import { parseNetem, createNetem } from './mp-netem.js';
 import { encodeSeatReport, reportText } from './mp-wire.js';
 import { createSeatLeave, createRaceWatch, isJpGame, EJECT_TEXT } from './mp-seat-eject.js';
 import { closingFromReply, ejectAfterRace, closingNoticeText, closeBudget, LEAVE_SETTLE_MS, POST_MS, DEADLINE_MARGIN_MS } from './room-closing.js';
-import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, roomEndOfSeat, SEAT_END_REASONS, SEAT_IDLE_WARN_TEXT, seatNoticeOf } from './room-closing.js';
+import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, SEAT_SLOW_NOTE, roomCapOf, roomEndOfSeat, SEAT_END_REASONS, SEAT_IDLE_WARN_TEXT, seatNoticeOf } from './room-closing.js';
 import { createPublicPolicy } from './mp-public.js';
 import { roomSeatIntake, seatMetas, isReload, handoffIceServers, mainViewIceServers, isRoomSlot, seatWaitCard, horseLabel, serverNow, wayBackWords, homeMainWhepUrl, partyPanel, partyHandoffKey, hiddenSeatTitle } from './room-seat-handoff.js';
 import { createSeatLease, readCheckout } from './seat-lease.js';
@@ -60,16 +60,17 @@ import { openStash } from './room-stash.js';
 import { createSaveQueue, REQUEST_TIMEOUT_MS as SAVE_REQUEST_MS } from './room-save-queue.js';
 import { createRoomSeatInput, partyFrame } from './room-seat-input.js';
 import { createPadChoice } from './room-seat-pad-choice.js';
-import { createControlsPanel } from './room-seat-controls.js';
+import { createControlsPanel, newHorseKeyGuide } from './room-seat-controls.js';
 import { createMainView, mainWhepUrl, mainViewSupported } from './room-main-view.js';
+import { createRelayRefresh } from './room-relay-refresh.js';
 import { createRoomSeatPad, padLangFor } from './room-seat-pad.js';
 import { jaRoom, startJa } from './room-lang.js';
 import { createSeatAudio, soundButtonView, mainButtonView, soundPromptView } from './room-seat-audio.js';
 import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-seat-layout.js';
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
 import { createLeaseSessions, leaseView } from './room-lease-session.js';
-import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
-import { chooserView, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
+import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, newHorseStartText, newHorseInsertWatch, newHorseInsertDue, runNewHorseKeep, NEW_HORSE_INSERT_AFTER_MS, NEW_HORSE_INSERT_LIMIT, newHorseKeepAtCardOut, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
+import { chooserView, currentRowName, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
 import { createSeatCalls, giveBackRefusedSeat } from './room-seat-net.js';
 import { checkGameFiles, gameRefusalText, gameCheckWanted } from './game-check.js';
 import { createCareLog, createCareOutbox } from './care-recorder.js';
@@ -373,6 +374,9 @@ const REINSERT_HELP_TEXT = (name) => `The game has given ${name}'s card back. Pr
 // REINSERT_PHASE_WAIT_MS of the eject, it is taken as REINSERT_PHASE_GUESS_MS after the eject.
 const REINSERT_AFTER_PHASE1_MS = 8500;
 const REINSERT_MIN_MS = 9000;
+const LEAVE_RACE_MAX_MS = 170_000; // the member's own leave's longest hold for an owed race, Rev C and Rev D (finishRace ownCap)
+const LEAVE_OWED_ASK_MS = 10_000; // a beat (the lobby's facts) this often while finishRace holds
+const LEAVE_RACE_SAY_MS = 15_000; // the cabinet page hears the hold's words again this often (its leave fallback)
 const REINSERT_PHASE_WAIT_MS = 4000;
 const REINSERT_PHASE_GUESS_MS = 1500;
 const REINSERT_PRESS_MS = 200; // one press of Insert card
@@ -394,6 +398,13 @@ const TICKET_MARGIN_MS = 5000;
 const q = new URLSearchParams(roomSeat ? '' : location.search);
 const num = (k, d) => (q.has(k) ? Number(q.get(k)) : d);
 const input = document.getElementById('rom-input');
+// A room seat (DOC @ Home, the site's browser rooms) never asks for files in its menu: the files come from DOC @ Home's
+// game folder, this browser's cache, or the seat's own "Choose your game files" panel (#files-ask). The menu's chooser
+// is the lab seat's only (John R Reeves III, MHA, 2026-12-16: a leftover "Game and BIOS: Choose Files" in the menu).
+if (handoff && input && typeof input.closest === 'function') {
+  const lbl = input.closest('label');
+  if (lbl && lbl.style) { lbl.hidden = true; lbl.style.display = 'none'; }
+}
 const msg = document.getElementById('msg');
 const statusEl = document.getElementById('status');
 const leaveBtn = document.getElementById('leave');
@@ -440,7 +451,7 @@ const labAllow = handoff ? null : pageAllowlist(q, location.hostname);
 const homeAllow = handoff && metas.expect && metas.expect.home ? createLanAllowlist(metas.expect.home.lan) : null;
 // ...and its own speed reading (room-seat-home-speed.js; homeSpeedLook below): the home room warns, never removes.
 const homeSpeed = handoff && metas.expect && metas.expect.home ? createHomeSpeed() : null;
-const allowFor = () => (handoff ? homeAllow || createPublicPolicy({ role: 'seat', signalHosts: [metas.expect.signalHost], iceServers: handoffIceServers(handoff, Date.now()) }) : labAllow);
+const allowFor = () => (handoff ? homeAllow || createPublicPolicy({ role: 'seat', signalHosts: [metas.expect.signalHost], iceServers: handoffIceServers(handoff, Date.now()), lan: metas.expect.hostLan === true }) : labAllow);
 const signalBase = q.get('signal') || `ws://${location.host}/mp`;
 // The room seat's tag, slot and expiry are the hand-off's (room_ticket_exp
 // is this browser's clock already: CLOCKS); the lab reads them from its
@@ -455,7 +466,14 @@ try { presses = JSON.parse(q.get('presses') || '[]'); } catch { presses = []; }
 
 const state = { phase: 'connecting', refused: null, settings: null, hasCard: false, board: { ready: false, loaded: false, samples: [], watch: [], errors: [], logs: [], counts: newWatchCounts() },
   cardWrites: 0, cardAcks: [], link: null, rtc: null, gone: false, goneReason: null, left: null, mode: roomSeat ? 'room' : 'lab', leaseEnd: null, roomEnd: null };
-window.seat = { state, party: partyOn ? { panel: panelNo } : null };
+// THE CARD BUTTON AT THE ATTRACT SCREEN ONLY (room-seat-input.js setCardGate; John R Reeves III, MHA, 2026-12-15):
+// the card button reaches the game only while its STATE is the attract screen's 0 (or not yet known), never in play.
+if (seatInput) seatInput.input.setCardGate(() => { const st = state.board.counts.state; return !Number.isInteger(st) || st === 0; });
+// RELAY RENEWAL (room-relay-refresh.js): a seat holding a relay set asks for a fresh one when it must link again (a
+// reconnect, the main view's next try) and its set has run out or is about to. A seat never handed a relay: null.
+const relayRefresh = handoff && !homeAllow ? createRelayRefresh({ handoff, leaseId: () => (session && session.view && session.view.lease_id) || handoff.lease_id }) : null;
+const relayIceFresh = () => { if (relayRefresh && relayRefresh.due()) relayRefresh.renew(); };
+window.seat = { state, party: partyOn ? { panel: panelNo } : null, relay: () => (relayRefresh ? relayRefresh.state() : null) };
 // THE HIDDEN WINDOW (room-seat-handoff.js hiddenSeatTitle): a room seat's title says so while its window is minimized
 // or covered and its board runs; nothing is drawn over the game. Not on the home seat or in a party frame.
 if (roomSeat && handoff && !(metas.expect && metas.expect.home) && !partyOn && typeof document.addEventListener === 'function') {
@@ -524,6 +542,17 @@ let endWhy = null;
 let keptTimer = null;
 let heldLoose = 0;
 let checkoutStarted = false;
+// THE CHECKOUT WAITS FOR THE GAME FILES (DOC @ Home 0.9.6; doc-lab ROOM-HEALTH-1221 bug 1): a visitor whose browser
+// had no files for the room's version sat in the files panel ("phase files f 0") with the card already checked out,
+// then left; the lease ran out (lease_expired) and a New horse close was charged. The card is checked out only once
+// the lease has beaten AND the game files are here (picked, or the cached copy passed its check), so a seat that
+// never had files never took a card: nothing to charge, and its close is the never-seated one.
+let leaseBeaten = false;
+function checkoutWhenReady() {
+  if (!handoff || !lease || checkoutStarted || !leaseBeaten || !files || state.roomEnd) return;
+  checkoutStarted = true;
+  checkOut();
+}
 // The way back link (showWayBack): one, moved if shown again.
 let wayBack = null;
 // The link worker's last message (any), and a pending check after its
@@ -565,6 +594,13 @@ const reader = { in: false, inAt: 0, outs: 0, empty: false };
 if (partyOn) window.seat.cardIn = () => !!reader.in;
 // The automatic chooser is on its way (cardCameOut): one at a time.
 let cardOutBusy = false;
+// After a new horse's first save: the watch that puts its card in once the game's own screens are done
+// (room-seat-swap.js newHorseInsertWatch), the last card write and the player's last key or button (its quiet).
+let newHorseInsert = null;
+let lastCardWriteAt = 0;
+let lastPlayerInputAt = 0;
+let selfPress = false; // the page's own Card press (pressCard): not the player's
+if (seatInput) seatInput.input.onChange(() => { if (!selfPress) lastPlayerInputAt = Date.now(); });
 // The DOC 2000 re-insert under way (autoReinsert), or null.
 let reinsertRun = null;
 // CHANGE_AT_CARD_OUT_RELEASES (DOC 2000): Change horse was pressed while the card was in the game, so the next card out
@@ -576,6 +612,7 @@ let changeAsked = null;
 // too, before the board stops (endRoomSeat).
 const seatLeave = createSeatLeave({
   isJp: () => jpCardIn(),
+  ownWait: () => roomCardIn(),
   finishRace: () => finishRace(),
   rawLeave: leave,
   show: (t) => { msg.textContent = t; },
@@ -706,6 +743,9 @@ function reconnectTry() {
   const r = reconnect;
   if (!r) return;
   if (Date.now() >= r.until) { reconnectGiveUp('not back in time'); return; }
+  // A relay set that has run out (or is about to) is renewed first, once a reconnect; the try waits for the answer
+  // (at most RELAY_CALL_MS) and goes on whatever it was.
+  if (relayRefresh && !r.relayAsked && relayRefresh.due()) { r.relayAsked = true; relayRefresh.renew().then(() => { if (reconnect === r && !r.timer) reconnectTry(); }); return; }
   r.tries++;
   const ch = new MessageChannel();
   link.postMessage({ type: 'relink', port: ch.port2, resume: resumeInfo.key }, [ch.port2]);
@@ -729,6 +769,9 @@ function reconnectRetry(why) {
   try { if (r.peer) r.peer.discard(); } catch { /* gone */ }
   try { if (r.sig) r.sig.close(); } catch { /* gone */ }
   r.sig = null; r.peer = null;
+  // Each new try may ask for a relay set again: a renewal that failed (room-relay-refresh.js waits its own backoff and
+  // answers false at once inside it) must not leave the rest of the reconnect without one (Codex review 2026-12-16).
+  r.relayAsked = false;
   r.timer = setTimeout(() => { r.timer = null; reconnectTry(); }, Math.min(2000, 300 * 2 ** Math.min(r.tries, 3)));
 }
 function reconnectDone(set) {
@@ -769,7 +812,7 @@ function openSession(view, name, gen) {
 }
 if (handoff) session = openSession(handoff, handoff.horse_name, 0);
 const lease = handoff ? {
-  start: () => session.lease.start(), stop: () => session.lease.stop(), close: () => session.lease.close(), closeOwed: () => session.lease.closeOwed(),
+  start: () => session.lease.start(), stop: () => session.lease.stop(), close: (reason) => session.lease.close(reason), closeOwed: () => session.lease.closeOwed(),
   checkout: (o) => session.lease.checkout(o), beatNow: () => session.lease.beatNow(), timeLeft: () => session.lease.timeLeft(),
   facts: () => session.lease.facts(), closing: () => session.lease.closing(), state: () => session.lease.state(), trouble: () => session.lease.trouble(),
   get stats() { return session.lease.stats; },
@@ -1128,6 +1171,7 @@ function startSeatAudio() {
 }
 
 function maybeStart() {
+  checkoutWhenReady(); // the files may have just arrived (the card waits for them)
   // The room seat (review P1-a): only once the card is checked out and its
   // save queue exists, whatever the welcome's card flag (production sends
   // card: false). The lab: the room's card when its welcome says so.
@@ -1211,15 +1255,18 @@ function maybeStart() {
       case 'sample': if (homeSpeed) homeSpeedLook(m.f); st.samples.push({ f: m.f, status: m.status }); if (st.samples.length > 2000) st.samples.shift(); if (state.phase === 'linking' && isLinkedStatus(m.status.comm2 || '0', settings.seats, s.game)) { state.phase = 'seated'; if (!state.warm) stationMine = true; board.postMessage({ type: 'card-base' }); } break;
       case 'watch':
         st.watch.push(...m.changes);
+        const stateWas = st.counts.state;
         for (const w of m.changes) {
           countWatch(st.counts, w);
           // The time this seat's game opened a race's entry (PHASE 1): the DOC 2000 re-insert presses by it.
           if (w[1] === 'phase' && Number.isInteger(w[2]) && (w[2] & 0xff) === 1) st.phase1At = Date.now();
         }
+        if (st.counts.state !== stateWas && seatInput) seatInput.input.cardGateTick();
         break;
       case 'card-write': {
         writeSeq++;
         state.cardWrites++;
+        lastCardWriteAt = Date.now();
         // The room seat (1d commit 5): every write goes to the save queue
         // (stashed, then host-stable), whatever the link's state; no card
         // bytes on the link. The lab: up the link, as before.
@@ -1248,7 +1295,10 @@ function maybeStart() {
           // the line went on saying the card was in the game; lab jp8l: a new horse's "is saved. You can enter the next
           // race." stayed up the same way).
           else if (!state.roomEnd && handoff && !cardOutChooser(handoff.release) && !REINSERT_RELEASES.has(handoff.release) && (msg.textContent === lineWritten || msg.textContent === newHorseSavedLine || msg.textContent === SWAP_TEXT.cardNowIn(horseNow()))) { msg.textContent = SWAP_TEXT.done(horseNow()); lineWritten = null; }
-          cardCameOut(cardGen, { asked });
+          // DOC II's first card out after a new horse's save (room-seat-swap.js newHorseKeepAtCardOut): put back, no chooser.
+          const nk = newHorseKeep;
+          if (handoff && nk && nk.session === session && newHorseKeepAtCardOut({ release: handoff.release, createdAt: nk.createdAt, kept: nk.kept, asked })) { nk.kept = true; keepNewHorseCard(cardGen); }
+          else cardCameOut(cardGen, { asked });
         }
         reader.outs++;
         state.cardOut = { at: Date.now(), gen: cardGen, n: reader.outs };
@@ -1313,7 +1363,7 @@ function maybeStart() {
   if (chooser && changeBtn) changeBtn.hidden = false; // Change horse, from here on (it says so itself while the seat is not seated yet)
   // The game boots for 2 to 4 minutes before the seat is playable; the line says so (format pass #74 and #78,
   // 2026-12-09: a bare spinner and "Seat 1 in room 8d46bb7c." read as stuck). The room id is no longer shown to members.
-  bootLine = newCard ? `Seat ${s.slot}. ${BOOT_TEXT} ${NEW_HORSE_START_TEXT}` : `Seat ${s.slot}. ${BOOT_TEXT}`;
+  bootLine = newCard ? `Seat ${s.slot}. ${BOOT_TEXT} ${newHorseStart()}` : `Seat ${s.slot}. ${BOOT_TEXT}`;
   msg.textContent = bootLine;
 }
 
@@ -1406,6 +1456,10 @@ window.seat.leave = (reason = 'finish') => seatLeave.leave(reason);
 // DOC '99 (the editions.js family 'jp', mp-seat-eject.js isJpGame) with the card in a running board. Never Rev C or
 // Rev D (doc-ops #1469).
 function jpCardIn() { return !!(settings && settings.game && isJpGame(settings.game) && state.hasCard && board); }
+// A room seat with its card in a running board, on any game: the member's own Leave finishes an owed race first
+// (mp-seat-eject.js createSeatLeave ownWait; retest of build 2, 2026-12-21).
+// Not with the other horse (nothing more is saved on this lease).
+function roomCardIn() { return !!(handoff && settings && state.hasCard && board && !boardDead && !state.otherHorse); }
 // The page unload (a closed tab or a reload), ONE rule (1d commit 6): it
 // asks first only while a write is neither saved nor kept in the stash. The
 // room seat presses no CARD (section 11): every write the game made is the
@@ -1424,7 +1478,7 @@ if (typeof window.addEventListener === 'function') window.addEventListener('befo
   // seat is ending for another cause (the room's end, the link, the lease: the race cannot finish, staying saves
   // nothing more). A tab closed anyway is the browser residual (ruling 1): its earlier writes are in the stash.
   const inPlay = (state.phase === 'linking' || state.phase === 'seated' || state.phase === 'ejecting') && !state.roomEnd;
-  const raceOpen = !!handoff && jpCardIn() && (inPlay || raceWait !== null) && raceWatch.owed();
+  const raceOpen = !!handoff && ((jpCardIn() && inPlay) || (roomCardIn() && raceWait !== null)) && raceWatch.owed();
   if (!owed && !cardIn && !raceOpen) return;
   e.preventDefault();
   e.returnValue = '';
@@ -1442,7 +1496,8 @@ function leaseReply(body, s) {
     handoff.ice_servers = body.ice_servers;
     handoff.ice_expires_at = body.ice_expires_at;
   }
-  if (handoff && lease && !checkoutStarted) { checkoutStarted = true; checkOut(); }
+  leaseBeaten = true;
+  checkoutWhenReady();
   raceFacts();
   const c = closingFromReply(body, { nowMs: Date.now(), release: handoff ? handoff.release : null });
   const cap = ejectAfterRace(body);
@@ -1455,7 +1510,34 @@ function leaseReply(body, s) {
   if (changed) { sendReport(true); showClosingNotice(next); }
   // The other horse, with a race owed or no answer yet: each beat that answers looks again (otherHorseDecide).
   if (handoff && lease && state.otherHorse) otherHorseDecide();
+  // A DOC @ Home seat whose player chose the next horse on their phone (doc-arcade lib/homeSeat): changed now if the
+  // card is out of the game, else at its card out (cardOutOpen does the same with the list it asks for).
+  if (body && body.home_change === true) homeChangeNow();
   return next;
+}
+// CHANGE HORSE FROM THE PHONE (DOC @ Home, John R Reeves III, MHA, 2026-12-15): the seat's lobby names the horse the
+// player picked on their own signed-in phone (home_pick in the horses answer; the lobby swaps to that horse only). The
+// change is the seat's own (changeTo: hold, swap, the new card, rebind), shown in the chooser panel while it runs.
+const homePickOf = (a) => {
+  const p = a && a.body && a.body.home_pick;
+  if (!p || typeof p !== 'object') return null;
+  if (p.new_horse === true) return { newHorse: true, name: typeof p.name === 'string' ? p.name : 'New horse' };
+  return typeof p.horse_id === 'string' ? { horseId: p.horse_id, name: typeof p.name === 'string' ? p.name : '' } : null;
+};
+let homeChangeBusy = false;
+async function homeChangeNow() {
+  if (homeChangeBusy || !chooser || !seatCalls || state.roomEnd || swapRun || chooserAsking || cardOutBusy || chooser.isOpen() || state.otherHorse) return;
+  if (!board || boardDead || state.phase !== 'seated' || state.warm || cardInPlay()) return;
+  homeChangeBusy = true;
+  try {
+    let r = null;
+    try { r = await askHorses('change'); } catch { r = null; }
+    const pick = r ? homePickOf(r.a) : null;
+    if (!pick || !r.view || !r.view.ok || !r.view.canSwap) return;
+    if (state.roomEnd || swapRun || chooser.isOpen() || cardInPlay() || state.phase !== 'seated') return;
+    chooser.open(r.view);
+    await changeTo(pick);
+  } finally { homeChangeBusy = false; }
 }
 // Batch 1: the room seat says so when its room is closing or this is its last race (the same reply the room server
 // acts on), so the end is never a surprise. Plain words, no codes; the time is the player's own clock.
@@ -1509,7 +1591,14 @@ function leavePlace() {
   giveBackRefusedSeat({ roomServerUrl: handoff.room_server_url, reservation: handoff.reservation, roomToken: null, leaseId: null });
 }
 // A tab closed or sent elsewhere while the seat waits takes the same way.
-if (roomSeat && handoff) window.addEventListener('pagehide', leavePlace);
+if (roomSeat && handoff) window.addEventListener('pagehide', () => { leavePlace(); closeUnseated(); });
+// A SEAT PAGE CLOSED BEFORE ITS STATION WAS EVER ITS OWN (DOC @ Home 0.9.6, bug 1): the tab closed or sent elsewhere
+// while it waited (the files panel, the hand-over). Its lease is closed as the never-seated end closes it (closeHook),
+// keepalive, so it is not left to run out: no race ran on it and nothing is owed.
+function closeUnseated() {
+  if (stationMine || !lease || state.leaseEnd || raceWatch.owed() || savesOwed() > 0 || state.refused === 'used') return;
+  lease.close('abandon').catch(() => {}); // not the member's Leave: never charged (0.9.6 item 9)
+}
 // THE LOCKOUT FIX (lockout report row 3, 2026-12-09): a seat whose station was never its own (the room refused it, the
 // speed gate, the room restarted or the link dropped while it waited) closes its lease too, so the member's next
 // start is not refused "seated in another tab" for the lease's last two minutes. No race ran on it, so none is owed;
@@ -1521,7 +1610,13 @@ function closeHook(why) {
   // The owed race's close went up already (finishRace's closeOwed answered): a second close would only be refused 'not
   // open' and logged as a false page error (review of doc-web #54).
   if (state.raceFinish && state.raceFinish.closing !== null) return;
-  lease.close().then((r) => { state.leaseClose = r; if (!r.ok) notePageError(`lease close ${r.status}${r.code ? ` ${r.code}` : ''}`); }, () => { state.leaseClose = { ok: false, status: 0, code: 'threw' }; });
+  // The speed gate's refusal (the room's slow end before the station was ours): the room server closes this lease
+  // server_closed, no fault and no cooldown (manager.mjs slowRefusedClose); a close from here would only race it.
+  // Only a room that says so (its welcome's caps.slowClose): an older room server never closes it, so the page does.
+  if (why === SEAT_SLOW_NOTE && neverSeated && roomCapOf(settings, 'slowClose')) return;
+  // The member's own Leave is seat_closed (no reason); a never-seated end of ours (refused, restart, the link or the
+  // files) is 'abandon', which an unmade New horse is never charged for (0.9.6 item 9).
+  lease.close(why === 'left' ? null : 'abandon').then((r) => { state.leaseClose = r; if (!r.ok) notePageError(`lease close ${r.status}${r.code ? ` ${r.code}` : ''}`); }, () => { state.leaseClose = { ok: false, status: 0, code: 'threw' }; });
 }
 // The link's end: the board, signalling and the peer.
 function dropLink() {
@@ -1647,27 +1742,35 @@ async function finishRace() {
   const leaseUntil = () => { const lc = lease.closing(); return lc ? lc.untilMs - skew - DEADLINE_MARGIN_MS : null; };
   const fallbackMs = Date.now() + closeBudget(handoff.release).graceS * 1000 - DEADLINE_MARGIN_MS;
   const named0 = c.closing ? c.closing.untilMs - skew - DEADLINE_MARGIN_MS : leaseUntil();
-  const untilMs = named0 ?? fallbackMs;
+  // The member's own leave on Rev C and Rev D is held at most LEAVE_RACE_MAX_MS (under the cabinet page's own leave
+  // cap, doc-arcade SeatPlayer RS_LEAVE_CAP_MS 200 s): a leave at the start of a long race still ends (retest of build
+  // 2). The Japanese games keep section 11's bounds, as before.
+  const ownCap = rf.asked || (settings && isJpGame(settings.game)) ? Infinity : rf.at + LEAVE_RACE_MAX_MS;
+  const untilMs = Math.min(named0 ?? fallbackMs, ownCap);
   rf.named = named0 !== null;
   rf.untilMs = untilMs;
   const why = await new Promise((resolve) => {
-    let timer = setTimeout(() => done('deadline'), Math.max(0, untilMs - Date.now()));
+    let timer = setTimeout(() => mine.done('deadline'), Math.max(0, untilMs - Date.now()));
     function done(w) { if (raceWait !== mine) return; clearTimeout(timer); raceWait = null; resolve(w); }
     function rearm() {
       if (raceWait !== mine) return;
       const u = leaseUntil();
       if (u === null || (rf.named && u >= rf.untilMs)) return;
       rf.named = true;
+      if (u >= ownCap) return;
       if (u === rf.untilMs) return;
       rf.untilMs = u;
       rf.moved = (rf.moved || 0) + 1;
       clearTimeout(timer);
-      timer = setTimeout(() => done('deadline'), Math.max(0, u - Date.now()));
+      timer = setTimeout(() => mine.done('deadline'), Math.max(0, u - Date.now()));
     }
-    const mine = { done, rearm };
+    // The lobby asked again every LEAVE_OWED_ASK_MS (a beat): a race the lobby settled or voided another way ends the
+    // wait at once (raceFacts: a beat naming no race), not only this page's own post-race write.
+    const ask = setInterval(() => { if (raceWait === mine && lease.state() === 'beating') lease.beatNow().catch(() => null); }, LEAVE_OWED_ASK_MS);
+    const mine = { done: (w) => { clearInterval(ask); done(w); }, rearm };
     raceWait = mine;
     raceLanded(); // it may have landed during the close
-    if (raceWait === mine && !canRun()) done('ended');
+    if (raceWait === mine && !canRun()) mine.done('ended');
     else rearm(); // a beat during the close may have named an earlier closing_until already
   });
   rf.finished = !raceWatch.owed();
@@ -2004,10 +2107,15 @@ function horseNow() { return horseLabel({ horse_name: session ? session.name : '
 // down the moment the card goes in. A new horse, or a card already in, keeps the old line.
 function seatStartText() {
   const lead = `Seat ${settings.slot}.`;
-  if (newHorseWaiting()) return `${lead} ${NEW_HORSE_START_TEXT}`;
+  if (newHorseWaiting()) return `${lead} ${newHorseStart()}`;
   if (handoff && state.hasCard && !reader.in && !reader.empty) return `${lead} ${SWAP_TEXT.done(horseNow())}`;
   return `${lead} ${NEXT_RACE_TEXT}`;
 }
+// A new horse's first line: the steps for this room's version (room-seat-swap.js newHorseStartText).
+function newHorseStart() { return handoff ? `${newHorseStartText(handoff.release)}${newHorseKeys()}` : NEW_HORSE_START_TEXT; }
+// The keys this seat uses, after the steps (room-seat-controls.js newHorseKeyGuide). Not in a DOC @ Home party frame:
+// each panel there has its own keys, which the party page shows.
+function newHorseKeys() { return seatInput && !seatInput.party ? ` ${newHorseKeyGuide(seatInput.controls)}` : ''; }
 // A NEW HORSE whose first save has not landed yet (false for every seat with a card).
 function newHorseWaiting() { return newCard && !!state.newHorse && !state.newHorse.created; }
 // The game wrote the new horse's card (its save is in the queue): the buttons are off until it lands, so the horse
@@ -2025,6 +2133,7 @@ function newHorseCreated({ name }) {
   const n = state.newHorse;
   if (!n) return;
   n.created = true; n.refused = null; n.name = name || null;
+  newHorseKeep = { createdAt: Date.now(), kept: false, session };
   if (n.name && session) session.name = n.name; // what the chooser's "Keep [name]" says from now on
   state.hasCard = true;
   if (n.held) { n.held = false; if (seatInput) seatInput.unholdWhenIdle('new-horse'); }
@@ -2032,6 +2141,21 @@ function newHorseCreated({ name }) {
   // DOC 2000 (doc-ops #1471): the game gave the brand-new card back before its first save landed. The eject's own
   // re-insert did nothing then (the seat had no horse yet), so the card goes back in now, timed from that eject.
   if (handoff && REINSERT_RELEASES.has(handoff.release) && state.cardOut && state.cardOut.gen === cardGen && !reader.in && !reader.empty) autoReinsert(cardGen, state.cardOut.at);
+  // Every version: a new horse the game left at its card screen is put in for the next race (room-seat-swap.js
+  // newHorseInsertDue), as the re-insert puts a card back (its tries, checks and words).
+  else if (handoff) {
+    const gen = cardGen;
+    if (newHorseInsert) newHorseInsert.stop();
+    newHorseInsert = newHorseInsertWatch({
+      read: () => {
+        const st = state.board.counts.state;
+        return { ended: gen !== cardGen || !!state.roomEnd || state.phase !== 'seated', hasCard: state.hasCard, gameState: Number.isInteger(st) ? st : null,
+          reinserting: !!reinsertRun, cardGivenBack: !!(state.cardOut && state.cardOut.gen === cardGen), chooserOpen: !!(chooser && chooser.isOpen()),
+          quietMs: Date.now() - Math.max(lastCardWriteAt, lastPlayerInputAt) };
+      },
+      fire: () => autoReinsert(gen, Date.now() - REINSERT_MIN_MS, NEW_HORSE_INSERT_LIMIT),
+    });
+  }
 }
 // The first save was refused for the card itself (409 race_count, 422, or another held answer): said plainly; the
 // queue holds the write and tries nothing more; the buttons stay off (the horse cannot race), Leave still works.
@@ -2145,6 +2269,9 @@ async function otherHorseOffer(o) {
 async function askHorses(mode) {
   const a = await seatCalls.lobby({ action: 'horses', lease_id: session.view.lease_id });
   const ok = !!a && !a.network && a.status >= 200 && a.status < 300;
+  // The lobby's name for the horse in the seat now outranks the page's own (room-seat-chooser.js currentRowName).
+  const listed = ok ? currentRowName(a.body) : '';
+  if (listed && session && !(state.newHorse && !state.newHorse.created)) { session.name = listed; if (state.newHorse) state.newHorse.name = listed; }
   return { a, view: ok ? chooserView(a.body, { currentName: state.newHorse && !state.newHorse.created ? '' : horseNow(), mode }) : null };
 }
 // "Change horse" was pressed: the list is asked for, and the panel opens with it. While the panel is open every game
@@ -2368,6 +2495,34 @@ async function refillReader(s, { stillIn = false, quiet = false } = {}) {
 // the reader and the member plays on (or leaves) as before.
 // asked: the member asked for the chooser at this card out (DOC 2000, changeAsked). Where it does not open (nothing to
 // choose, its save not landed, the seat busy), the card goes back in as after every race (reinsertAfterChoice).
+// The new horse's card back in after DOC II's eject (newHorseKeepAtCardOut): room-seat-swap.js runNewHorseKeep, the
+// bounded insert now and again at the next race's entry. If neither takes, the help line says to press Insert card;
+// "Which horse next?" is not opened for a horse just made (retest of build 2, 2026-12-21).
+let newHorseKeep = null; // { createdAt, kept, session }: the last new horse's first save on this page, under its session (review of #130)
+async function keepNewHorseCard(gen) {
+  await Promise.resolve(); // after the card out's own bookkeeping (state.cardOut)
+  const s = session;
+  const from = Date.now();
+  const going = () => gen === cardGen && session === s && !reader.in && !state.roomEnd && state.phase === 'seated' && !swapRun && !state.otherHorse && !(chooser && chooser.isOpen()) && lastPlayerInputAt <= from;
+  const insert = async (p1) => {
+    try { await autoReinsert(gen, p1 ?? Date.now() - REINSERT_MIN_MS, NEW_HORSE_INSERT_LIMIT); } catch { /* judged below */ }
+    return reader.in;
+  };
+  const nextEntry = async (ms) => {
+    const p0 = state.board.phase1At;
+    const until = Date.now() + ms;
+    while (going() && Date.now() < until) {
+      const p = state.board.phase1At;
+      if (Number.isFinite(p) && p !== p0) return p;
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    return null;
+  };
+  let how = 'stopped';
+  try { how = await runNewHorseKeep({ insert, nextEntry, going }); } catch { /* judged below */ }
+  seatLog.add('keep', `${how} (${state.reinsert ? `${state.reinsert.done}, ${state.reinsert.tries} presses` : 'no run'})`);
+  if (how !== 'in' && gen === cardGen && session === s && !reader.in && !state.roomEnd && state.phase === 'seated' && !swapRun && !(chooser && chooser.isOpen())) msg.textContent = REINSERT_HELP_TEXT(horseNow());
+}
 async function cardCameOut(gen, { asked = false } = {}) {
   let opened = false;
   try { opened = await cardOutOpen(gen, asked); }
@@ -2402,6 +2557,9 @@ async function cardOutOpen(gen, asked) {
     msg.textContent = CARD_OUT_LEAD(horseNow());
     chooser.open(r.view, CARD_OUT_LEAD(horseNow()), { focusKeep: true });
     opened = true;
+    // DOC @ Home: the player already chose on the phone; the change runs without a press here.
+    const hp = homePickOf(r.a);
+    if (hp) setTimeout(() => { if (!swapRun && chooser.isOpen()) changeTo(hp); }, 0);
   } catch (err) {
     notePageError(`card out (${reportText(String(err && err.message ? err.message : err), 60)})`);
   } finally {
@@ -2418,26 +2576,33 @@ async function cardOutOpen(gen, asked) {
 // insert. It stops when the card is in, or when the seat is no longer simply seated with this card (a leave, an end,
 // a horse change, another card). The line says what is happening; after REINSERT_HELP_AFTER tries it asks the member
 // to press Insert card as well.
+// A BOUNDED RUN (review 3 of #124): the new horse insert (newHorseInsertWatch) runs with a limit, { presses, ms }: at
+// most that many Card presses, none after its deadline, no reader out-and-in, no words, and it stops at the player's
+// first own key or button (lastPlayerInputAt, never the page's own presses: selfPress).
+const reinsertLimitOff = (run) => !!run.limit && (Date.now() > run.limit.until || lastPlayerInputAt > run.limit.from);
 function reinsertOff(run) {
-  return reinsertRun !== run || !!state.roomEnd || state.phase !== 'seated' || !!state.raceFinish || swapRun !== null || session !== run.session || state.otherHorse || !state.hasCard || boardDead || !board || (chooser && chooser.isOpen());
+  return reinsertRun !== run || reinsertLimitOff(run) || !!state.roomEnd || state.phase !== 'seated' || !!state.raceFinish || swapRun !== null || session !== run.session || state.otherHorse || !state.hasCard || boardDead || !board || (chooser && chooser.isOpen());
 }
 const gameTookCard = () => { const st = state.board.counts.state; return Number.isInteger(st) && st !== 0; };
 async function pressCard() {
-  if (!seatInput || !seatInput.padPress('card')) return false;
+  if (!seatInput) return false;
+  selfPress = true;
+  try { if (!seatInput.padPress('card')) return false; } finally { selfPress = false; }
   await new Promise((res) => setTimeout(res, REINSERT_PRESS_MS));
-  seatInput.padRelease('card');
+  selfPress = true;
+  try { seatInput.padRelease('card'); } finally { selfPress = false; }
   return true;
 }
 // outAt: when the game gave the card back (a new horse's first eject, put back once its first save has landed); else now.
-async function autoReinsert(gen, outAt = Date.now()) {
+async function autoReinsert(gen, outAt = Date.now(), limit = null) {
   const s = session;
   if (reinsertRun || !s || !state.hasCard || state.roomEnd || state.phase !== 'seated' || sessions.owner(gen) !== s) return;
-  const run = { session: s, tries: 0, at: outAt, done: null };
+  const run = { session: s, tries: 0, at: outAt, done: null, limit: limit ? { presses: limit.presses, from: Date.now(), until: Date.now() + limit.ms } : null };
   reinsertRun = run;
   state.reinsert = { at: run.at, tries: 0, done: null };
   const wait = (ms) => new Promise((res) => setTimeout(res, ms));
   // (Not lineWritten: the station line must not replace these while the card is going back in.)
-  const say = (t) => { if (!state.roomEnd && !reinsertOff(run)) msg.textContent = t; };
+  const say = (t) => { if (!run.limit && !state.roomEnd && !reinsertOff(run)) msg.textContent = t; };
   try {
     say(REINSERT_TEXT(horseNow()));
     // The first press: REINSERT_AFTER_PHASE1_MS after this race's PHASE 1 (seen after, or just before, the eject).
@@ -2448,6 +2613,7 @@ async function autoReinsert(gen, outAt = Date.now()) {
     await wait(Math.max(0, firstAt - Date.now()));
     while (!reinsertOff(run)) {
       if (gameTookCard()) { run.done = 'in'; break; }
+      if (run.limit && run.tries >= run.limit.presses) { run.done = 'limit'; break; }
       run.tries++;
       state.reinsert.tries = run.tries;
       if (run.tries > REINSERT_HELP_AFTER) say(REINSERT_HELP_TEXT(horseNow()));
@@ -2457,7 +2623,7 @@ async function autoReinsert(gen, outAt = Date.now()) {
         if (reinsertOff(run)) break;
         if (gameTookCard()) { run.done = 'in'; break; }
         // Not taken: the reader out (Insert with no card), then the same card back in for a fresh insert.
-        if (await emptyReader()) {
+        if (!run.limit && await emptyReader()) {
           await pressCard();
           await wait(REINSERT_OUT_MS);
           if (reinsertOff(run)) { if (reader.empty && !state.roomEnd && session === s) await refillReader(s, { quiet: true }); break; }
@@ -2732,7 +2898,7 @@ if (roomSeat && mainVideo && stage && handoff && metas.expect && mainViewSupport
     try {
       // The main cabinet's sound comes with the picture and is played by the page's sound (room-seat-audio.js: its own
       // level and mute beside the seat's, from the moment it arrives, board or no board); the video element itself stays muted.
-      mainView = createMainView({ video: mainVideo, whepUrl: whep, iceServers: () => mainViewIceServers(handoff, Date.now()), onAudio: (s) => { mainSound = s; if (seatAudio) seatAudio.setMain(s); } });
+      mainView = createMainView({ video: mainVideo, whepUrl: whep, iceServers: () => { relayIceFresh(); return mainViewIceServers(handoff, Date.now()); }, ...(!metas.expect.home && metas.expect.host === true ? { policy: createPublicPolicy({ role: 'seat', signalHosts: [metas.expect.signalHost], lan: metas.expect.hostLan === true }) } : {}), onAudio: (s) => { mainSound = s; if (seatAudio) seatAudio.setMain(s); } });
       mainVideo.hidden = false;
       if (document.body && document.body.classList) document.body.classList.add('main-on');
       fitMain();
@@ -2766,7 +2932,12 @@ let varNames = [];
 // tapped the main screen to swap them (room-seat-layout.js large). For this visit only; nothing is stored.
 let bigPicture = 'screen';
 function menuOpen() { return touchPage && document.body.classList.contains('menu-open'); }
+// Arranging ends (and saves, exactly as Done) whenever the player goes anywhere else: the menu opening, Escape, the
+// Controls panel, a horse change, leaving. It was possible to open the menu over the arrange panel and lose its Done
+// below the fold (John R Reeves III, MHA, 2026-12-16).
+function endArranging() { if (seatPad && seatPad.arranging()) seatPad.setArranging(false); }
 function setMenu(open) {
+  if (open) endArranging();
   if (!touchPage || menuOpen() === !!open) return;
   document.body.classList.toggle('menu-open', !!open);
   if (menuBtn && typeof menuBtn.setAttribute === 'function') menuBtn.setAttribute('aria-expanded', String(!!open));
@@ -2893,7 +3064,12 @@ if (touchPage) {
     });
     // Whatever the menu starts (the leave check, the Controls panel, arranging the buttons) shows over the play area.
     for (const b of [leaveBtn, controlsBtn, arrangeBtn, padBtn, fullBtn, changeBtn]) if (b && typeof b.addEventListener === 'function') b.addEventListener('click', () => setMenu(false));
-    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuOpen()) { e.preventDefault(); setMenu(false); } });
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (seatPad && seatPad.arranging()) { e.preventDefault(); endArranging(); return; }
+      if (menuOpen()) { e.preventDefault(); setMenu(false); }
+    });
+    for (const b of [leaveBtn, controlsBtn, changeBtn]) if (b && typeof b.addEventListener === 'function') b.addEventListener('click', endArranging);
     if (hapticBtn && haptics) { hapticBtn.addEventListener('click', () => { haptics.set(!haptics.on()); if (haptics.on()) haptics.pulse('whip'); paintHaptic(); }); paintHaptic(); }
     // The status line, where the touch layout shows it (the bar upright, a strip over the main screen sideways).
     if (barMsg && typeof MutationObserver === 'function') {
@@ -3098,6 +3274,15 @@ if (facadeOn) {
       return false;
     },
     releaseAll() { if (seatInput) seatInput.padReleaseAll(); },
+    // "I'M HERE" (0.9.6): the cabinet page's button on the sitting-out warning. The count goes in the seat report, sent
+    // at once, and the room server starts this seat's races sat out again from 0. 'ok' or why not.
+    here() {
+      if (state.phase !== 'seated' || !stationMine) return 'not seated';
+      state.herePresses = Math.min(0xffff, (Number.isInteger(state.herePresses) ? state.herePresses : 0) + 1);
+      seatLog.add('here', String(state.herePresses));
+      sendReport(true);
+      return 'ok';
+    },
     leave: () => seatLeave.leave('finish'),
     changeHorse: () => askChangeHorse(),
     canChangeHorse: () => !!(changeBtn && !changeBtn.hidden),
@@ -3127,6 +3312,9 @@ if (facadeOn) {
   setInterval(look, 500);
   // The page's words, for the cabinet page's wait card and its end note.
   let said = '';
-  setInterval(() => { const t = facadeWords(); if (t !== said) { said = t; facadeTell('say', { text: t, phase: window.seat.facade.phase() }); } }, 500);
+  let saidAt = 0;
+  // While a leave holds for an owed race (finishRace), the same words go again every LEAVE_RACE_SAY_MS: the cabinet
+  // page's leave fallback (doc-arcade SeatPlayer armRsLeaveFallback) is re-armed by each 'say'.
+  setInterval(() => { const t = facadeWords(); if (t !== said || (raceWait !== null && Date.now() - saidAt >= LEAVE_RACE_SAY_MS)) { said = t; saidAt = Date.now(); facadeTell('say', { text: t, phase: window.seat.facade.phase() }); } }, 500);
   facadeTell('ready', { phase: state.phase });
 }

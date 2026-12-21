@@ -147,9 +147,13 @@ export const MAX_ROOM_SLOT = 8;
 export const isRoomSlot = (s) => Number.isSafeInteger(s) && s >= 1 && s <= MAX_ROOM_SLOT;
 
 /** A same-origin path: exactly ROOMS_PATH, exactly LOBBY_PATH (the lobby's own page, whose room card seats a member in place), or under ROOMS_PATH + "/" (and no backslash or control anywhere). */
+// A HOST'S LOBBY (doc-arcade lib/roomStreamFacade safeReturn; doc-ops HOME-ADDRESS.md): exactly "/?host=<host DNS label>",
+// the way back a member host's room card hands every seat. Refused before (lab 2026-12-13, lab-host1): every seat at a
+// member host's room went straight back with "no seat to open".
+export const HOST_LOBBY_PATH = /^\/\?host=[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 export function safeReturnPath(p) {
   if (typeof p !== 'string' || !p) return false;
-  if (p === ROOMS_PATH || p === LOBBY_PATH) return true;
+  if (p === ROOMS_PATH || p === LOBBY_PATH || HOST_LOBBY_PATH.test(p)) return true;
   if (p.length > 512 || !p.startsWith(`${ROOMS_PATH}/`)) return false;
   if (/\/(?:\.|%2e){1,2}(?=[/?#]|$)/i.test(p)) return false; // no dot segment climbs out of /rooms/
   for (const ch of p) { const c = ch.charCodeAt(0); if (c < 32 || c === 127 || ch === '\\') return false; }
@@ -379,7 +383,9 @@ export function seatMetas(doc = globalThis.document) {
     build: read('doc-build'),
     roomSeat,
     home: !!home,
-    expect: home ? { roomServerUrl, signalHost: null, home } : roomSeat && roomServerUrl && signalHost ? { roomServerUrl, signalHost } : null,
+    // hostLan: the site's page for a member or home host's room (doc-arcade room-seat route, meta doc-room-host-lan 1):
+    // the seat also takes the room's home LAN addresses (mp-public.js lan). Absent: exactly as before.
+    expect: home ? { roomServerUrl, signalHost: null, home } : roomSeat && roomServerUrl && signalHost ? { roomServerUrl, signalHost, ...(read('doc-room-host') === '1' ? { host: true } : {}), ...(read('doc-room-host-lan') === '1' ? { hostLan: true } : {}) } : null,
   };
 }
 

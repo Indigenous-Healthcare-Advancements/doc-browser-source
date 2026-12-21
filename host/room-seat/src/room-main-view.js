@@ -71,6 +71,11 @@ export function opusStereo(sdp) {
 export function createMainView({
   video, whepUrl, iceServers = [], RTC = globalThis.RTCPeerConnection, fetchImpl = (...a) => globalThis.fetch(...a), MediaStreamImpl = globalThis.MediaStream,
   setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (t) => clearTimeout(t), log = () => {}, audio = true, onAudio = () => {}, now = () => Date.now(),
+  // policy (a member or home host's room only; mp-public.js createPublicPolicy, the seat's rules): the offer goes out
+  // through its localSdp (no host candidates, related addresses scrubbed) and the answer comes in through its sdp (only
+  // the addresses the seat may take). An untrusted host's media server then learns and aims no more than its room does
+  // (review 2026-12-13 host-reach, finding 1). null (media8): exactly as before.
+  policy = null,
 } = {}) {
   if (!video || !whepUrl || typeof RTC !== 'function') throw new Error('main view: missing video, WHEP url or WebRTC');
   const st = { state: 'idle', attempts: 0, connects: 0, lastError: null, audio: false, offer: null };
@@ -160,7 +165,9 @@ export function createMainView({
       if (pc !== p) return;
       const kinds = candidateKinds(p.localDescription.sdp);
       st.offer = { ...kinds, gatherMs: Math.round(now() - t0) };
-      const res = await fetchImpl(whepUrl, { method: 'POST', headers: { 'content-type': 'application/sdp' }, body: p.localDescription.sdp });
+      let body = p.localDescription.sdp;
+      if (policy) { try { body = policy.localSdp(body); } catch { retry('offer refused by the policy'); return; } }
+      const res = await fetchImpl(whepUrl, { method: 'POST', headers: { 'content-type': 'application/sdp' }, body });
       if (pc !== p) return;
       // 404: the room has not published yet (it is still booting); the back-off tries again.
       if (res.status !== 201) { retry(`WHEP ${res.status}`); return; }
@@ -168,7 +175,9 @@ export function createMainView({
       // The session id is the location's last part; it is addressed under our own WHEP url (the prefix-safe form).
       const id = loc ? String(loc).split('/').pop() : '';
       session = /^[A-Za-z0-9-]{1,64}$/.test(id) ? `${whepUrl}/${id}` : null;
-      await p.setRemoteDescription({ type: 'answer', sdp: await res.text() });
+      let answer = await res.text();
+      if (policy) { try { answer = policy.sdp(answer); } catch { retry('answer refused by the policy'); return; } }
+      await p.setRemoteDescription({ type: 'answer', sdp: answer });
       if (pc !== p || p.connectionState === 'connected') return;
       // The page's own time for the connection (the browser gives a connection up only after half a minute).
       const direct = turn && kinds.relay === 0;
