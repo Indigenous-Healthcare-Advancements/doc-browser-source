@@ -171,6 +171,17 @@ export async function runNewHorseKeep({ insert, nextEntry, going }) {
   if (await insert(p1)) return 'in';
   return going() ? 'not taken' : 'stopped';
 }
+// THE GAME'S STATE AS THE CARD RULES READ IT (mp-seat.js gameStateNow: the card gate, cardInPlay, gameTookCard, the new
+// horse's insert watch). st: the board's STATE now; cardOut: the page's last game eject ({ gen, state: STATE at the
+// eject, moved: STATE changed since }); gen: the reader's card generation now. A non-zero STATE unchanged since the
+// game's own eject of this card is left over, not the game holding a card, so it reads 0 (the live test of 2026-12-21,
+// DOC II English New horse, lease bd237378: the seat card word stayed non-zero at the attract screen after the eject).
+// The releases the rule applies to (mp-seat.js gameStateNow): DOC II only (review of #138).
+export const STALE_CARD_STATE_RELEASES = Object.freeze(['doc2', 'doc2en']);
+export function cardStateAfterEject(st, cardOut, gen) {
+  if (Number.isInteger(st) && st !== 0 && cardOut && cardOut.gen === gen && cardOut.moved !== true && cardOut.state === st) return 0;
+  return st;
+}
 export const NEW_HORSE_INSERT_WINDOW_MS = 180_000;
 export function newHorseInsertDue({ ended, hasCard, gameState, reinserting, cardGivenBack, chooserOpen, quietMs = Infinity }) {
   return !ended && !!hasCard && gameState === 0 && !reinserting && !cardGivenBack && !chooserOpen && quietMs >= NEW_HORSE_INSERT_QUIET_MS;
