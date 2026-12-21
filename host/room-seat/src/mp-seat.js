@@ -69,7 +69,7 @@ import { createSeatAudio, soundButtonView, mainButtonView, soundPromptView } fro
 import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-seat-layout.js';
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
 import { createLeaseSessions, leaseView } from './room-lease-session.js';
-import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, newHorseStartText, newHorseInsertWatch, newHorseInsertDue, runNewHorseKeep, NEW_HORSE_INSERT_AFTER_MS, NEW_HORSE_INSERT_LIMIT, newHorseKeepAtCardOut, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
+import { cardStateAfterEject, STALE_CARD_STATE_RELEASES, runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, newHorseStartText, newHorseInsertWatch, newHorseInsertDue, runNewHorseKeep, NEW_HORSE_INSERT_AFTER_MS, NEW_HORSE_INSERT_LIMIT, newHorseKeepAtCardOut, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
 import { chooserView, currentRowName, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
 import { createSeatCalls, giveBackRefusedSeat } from './room-seat-net.js';
 import { checkGameFiles, gameRefusalText, gameCheckWanted } from './game-check.js';
@@ -468,7 +468,17 @@ const state = { phase: 'connecting', refused: null, settings: null, hasCard: fal
   cardWrites: 0, cardAcks: [], link: null, rtc: null, gone: false, goneReason: null, left: null, mode: roomSeat ? 'room' : 'lab', leaseEnd: null, roomEnd: null };
 // THE CARD BUTTON AT THE ATTRACT SCREEN ONLY (room-seat-input.js setCardGate; John R Reeves III, MHA, 2026-12-15):
 // the card button reaches the game only while its STATE is the attract screen's 0 (or not yet known), never in play.
-if (seatInput) seatInput.input.setCardGate(() => { const st = state.board.counts.state; return !Number.isInteger(st) || st === 0; });
+if (seatInput) seatInput.input.setCardGate(() => { const st = gameStateNow(); return !Number.isInteger(st) || st === 0; });
+// THE GAME'S STATE AS THE CARD RULES READ IT (the card gate above, cardInPlay, gameTookCard, the new horse's insert
+// watch). A STATE that has not moved since the game's own eject of this card is left over, not the game holding a card:
+// it reads 0. DOC II's seat card word (mp-entry-watch.js DOC2_SEAT_CARD_WORD) reads 0 after the game hands the card
+// back, but the live test of 2026-12-21 (DOC II English New horse, lease bd237378) left it non-zero at the attract
+// screen after the new horse's eject: the keep then counted the card as taken with no press, the page said the horse
+// was "still in the game", the card gate refused the I key, and the new horse watch never fired. Any move of STATE
+// after the eject is the game's own again (state.cardOut.moved).
+// (cardGen is read only once an eject was seen: the gate is first asked before cardGen's own line runs.)
+// DOC II only (doc2, doc2en: STALE_CARD_STATE_RELEASES), the one game whose seat card word was seen left over.
+function gameStateNow() { return state.cardOut && handoff && STALE_CARD_STATE_RELEASES.includes(handoff.release) ? cardStateAfterEject(state.board.counts.state, state.cardOut, cardGen) : state.board.counts.state; }
 // RELAY RENEWAL (room-relay-refresh.js): a seat holding a relay set asks for a fresh one when it must link again (a
 // reconnect, the main view's next try) and its set has run out or is about to. A seat never handed a relay: null.
 const relayRefresh = handoff && !homeAllow ? createRelayRefresh({ handoff, leaseId: () => (session && session.view && session.view.lease_id) || handoff.lease_id }) : null;
@@ -1261,6 +1271,7 @@ function maybeStart() {
           // The time this seat's game opened a race's entry (PHASE 1): the DOC 2000 re-insert presses by it.
           if (w[1] === 'phase' && Number.isInteger(w[2]) && (w[2] & 0xff) === 1) st.phase1At = Date.now();
         }
+        if (st.counts.state !== stateWas && state.cardOut) state.cardOut.moved = true; // (gameStateNow: the game's own again)
         if (st.counts.state !== stateWas && seatInput) seatInput.input.cardGateTick();
         break;
       case 'card-write': {
@@ -1301,7 +1312,9 @@ function maybeStart() {
           else cardCameOut(cardGen, { asked });
         }
         reader.outs++;
-        state.cardOut = { at: Date.now(), gen: cardGen, n: reader.outs };
+        // state: the game's STATE at its eject; moved: STATE changed since (gameStateNow).
+        state.cardOut = { at: Date.now(), gen: cardGen, n: reader.outs, state: state.board.counts.state, moved: false };
+        if (seatInput) seatInput.input.cardGateTick();
         // (A release with the card out chooser, or a card out the member asked the chooser for, puts the card back after
         // the member's Keep or change: reinsertAfterChoice.)
         if (handoff && REINSERT_RELEASES.has(handoff.release) && !cardOutChooser(handoff.release) && !asked) autoReinsert(cardGen);
@@ -2157,7 +2170,7 @@ function newHorseCreated({ name }) {
     if (newHorseInsert) newHorseInsert.stop();
     newHorseInsert = newHorseInsertWatch({
       read: () => {
-        const st = state.board.counts.state;
+        const st = gameStateNow();
         return { ended: gen !== cardGen || !!state.roomEnd || state.phase !== 'seated', hasCard: state.hasCard, gameState: Number.isInteger(st) ? st : null,
           reinserting: !!reinsertRun, cardGivenBack: !!(state.cardOut && state.cardOut.gen === cardGen), chooserOpen: !!(chooser && chooser.isOpen()),
           quietMs: Date.now() - Math.max(lastCardWriteAt, lastPlayerInputAt) };
@@ -2462,7 +2475,7 @@ async function readerSwap(s, co, pick) {
 // the attract screen's, 0, after CARD_IDLE_MS) does not count: the game is not using it.
 function cardInPlay() {
   if (!reader.in) return false;
-  const st = state.board.counts.state;
+  const st = gameStateNow();
   return !(st === 0 && Date.now() - reader.inAt > CARD_IDLE_MS);
 }
 // The page takes the card out of the reader (an empty reader that no lease owns), and puts a lease's card back.
@@ -2592,9 +2605,10 @@ const reinsertLimitOff = (run) => !!run.limit && (Date.now() > run.limit.until |
 function reinsertOff(run) {
   return reinsertRun !== run || reinsertLimitOff(run) || !!state.roomEnd || state.phase !== 'seated' || !!state.raceFinish || swapRun !== null || session !== run.session || state.otherHorse || !state.hasCard || boardDead || !board || (chooser && chooser.isOpen());
 }
-const gameTookCard = () => { const st = state.board.counts.state; return Number.isInteger(st) && st !== 0; };
+const gameTookCard = () => { const st = gameStateNow(); return Number.isInteger(st) && st !== 0; };
 async function pressCard() {
   if (!seatInput) return false;
+  if (state.cardOut) state.cardOut.moved = true; // #138: our own press ends the left-over STATE rule
   selfPress = true;
   try { if (!seatInput.padPress('card')) return false; } finally { selfPress = false; }
   await new Promise((res) => setTimeout(res, REINSERT_PRESS_MS));
