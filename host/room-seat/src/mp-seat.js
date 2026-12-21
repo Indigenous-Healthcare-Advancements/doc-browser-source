@@ -1718,9 +1718,16 @@ async function finishRace() {
   msg.textContent = EJECT_TEXT.finishing;
   if (seatInput) seatInput.hold('leaving', true); // the member left: nothing more is entered from this seat
   sendReport(true);
-  const c = await lease.closeOwed();
-  rf.closing = c.ok ? !!c.closing : null;
-  if (c.ok && !c.closing) {
+  // Rev C and Rev D (every game but the Japanese ones): NO close first. The lobby has no closing state for them
+  // (room_lease_begin_close enters closing on derbyoc and derbyo2k only), so a close with a race owed ends the lease at
+  // once and the post-race write that follows has nowhere to land: the retest of 2026-12-21 (lease 7f21e963, Rev C
+  // Rebalanced home host) closed seat_closed 9 s after the Leave with the race unsaved, and the page read the close's
+  // plain answer as "nothing owed" and left. Here the lease beats on, the buttons held, until the post-race write lands
+  // (or a beat names no race) or LEAVE_RACE_MAX_MS; then the raw leave (card look, drain, closeHook's close) as ever.
+  const jpClose = !!(settings && isJpGame(settings.game));
+  const c = jpClose ? await lease.closeOwed() : { ok: false, closing: null, skipped: true };
+  rf.closing = jpClose && c.ok ? !!c.closing : null;
+  if (jpClose && c.ok && !c.closing) {
     // The lobby owed nothing after all (that race's save landed meanwhile): the lease ended at once.
     // KNOWN ORDER (review of doc-web #54, item 11): the raw leave's card look then runs after this close, the reverse
     // of 11c2's save then close. It cannot be put first: the close went up to learn whether a race was owed. A write
@@ -1730,7 +1737,7 @@ async function finishRace() {
     rf.why = 'nothing owed';
     return { owed: false };
   }
-  if (!c.ok) notePageError(`closing not entered (${c.status}${c.code ? ` ${c.code}` : ''})`);
+  if (jpClose && !c.ok) notePageError(`closing not entered (${c.status}${c.code ? ` ${c.code}` : ''})`);
   // The bound: closing_until less the margin, on this browser's clock (the close's answer, or a closing a beat named
   // already). With neither (the close got no answer or was refused, and the lease is not closing), G less the margin
   // from now (room-closing.js closeBudget: 87 s on a Japanese release, the room's own grace for the eject), so a
@@ -1742,19 +1749,20 @@ async function finishRace() {
   const skew = serverNow(handoff, 0);
   const leaseUntil = () => { const lc = lease.closing(); return lc ? lc.untilMs - skew - DEADLINE_MARGIN_MS : null; };
   const fallbackMs = Date.now() + closeBudget(handoff.release).graceS * 1000 - DEADLINE_MARGIN_MS;
-  const named0 = c.closing ? c.closing.untilMs - skew - DEADLINE_MARGIN_MS : leaseUntil();
+  const named0 = !jpClose ? null : c.closing ? c.closing.untilMs - skew - DEADLINE_MARGIN_MS : leaseUntil();
   // The member's own leave on Rev C and Rev D is held at most LEAVE_RACE_MAX_MS (under the cabinet page's own leave
   // cap, doc-arcade SeatPlayer RS_LEAVE_CAP_MS 200 s): a leave at the start of a long race still ends (retest of build
   // 2). The Japanese games keep section 11's bounds, as before.
   const ownCap = rf.asked || (settings && isJpGame(settings.game)) ? Infinity : rf.at + LEAVE_RACE_MAX_MS;
-  const untilMs = Math.min(named0 ?? fallbackMs, ownCap);
+  // Rev C and Rev D: the own cap alone (no closing, so no closing_until; the room's eject ask never waits here).
+  const untilMs = jpClose ? Math.min(named0 ?? fallbackMs, ownCap) : rf.at + LEAVE_RACE_MAX_MS;
   rf.named = named0 !== null;
   rf.untilMs = untilMs;
   const why = await new Promise((resolve) => {
     let timer = setTimeout(() => mine.done('deadline'), Math.max(0, untilMs - Date.now()));
     function done(w) { if (raceWait !== mine) return; clearTimeout(timer); raceWait = null; resolve(w); }
     function rearm() {
-      if (raceWait !== mine) return;
+      if (raceWait !== mine || !jpClose) return;
       const u = leaseUntil();
       if (u === null || (rf.named && u >= rf.untilMs)) return;
       rf.named = true;
