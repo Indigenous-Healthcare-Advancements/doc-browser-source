@@ -96,6 +96,16 @@ export function keyLabel(code) {
   if (code.startsWith('Digit')) return code.slice(5);
   return { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }[code] || code;
 }
+// THE NEW HORSE KEY GUIDE (DOC @ Home 0.9.6; live test 2026-12-21: a DOC II English New horse took about 4 minutes of
+// timed menus, name, silks and accessory, and the keys were not on screen). One sentence with the keys this seat
+// really uses (the player's own rebinds included), shown while a new horse is being made. Several keys for one
+// action are joined with "/"; the four select keys are shown as their own labels (the arrows by default).
+export function newHorseKeyGuide(controls) {
+  const keys = controls && isPlainObject(controls.keys) ? controls.keys : seatDefaultControls().keys;
+  const of = (action) => Object.entries(keys).filter(([, a]) => a === action).map(([c]) => keyLabel(c)).join('/') || '?';
+  const select = ['left', 'up', 'right', 'down'].map(of).join(' ');
+  return `Keys: Start ${of('start')}, OK ${of('a')}, choose with ${select}, Hold ${of('b')}, Whip ${of('whip')}, Insert card ${of('card')}.`;
+}
 export function padLabel(idx) {
   return ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Select', 'Start', 'L3', 'R3', 'D-Up', 'D-Down', 'D-Left', 'D-Right'][idx] || `Btn ${idx}`;
 }

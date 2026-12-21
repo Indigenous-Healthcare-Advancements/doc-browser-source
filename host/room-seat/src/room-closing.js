@@ -243,13 +243,25 @@ export const SEAT_WAITING_END_CODE = 'waiting_restart';
 export const SEAT_SLOW_REASON = 'slow';
 export const SEAT_OPERATOR_REASON = 'operator';
 // One note for the gate and for the watch (John R Reeves III, MHA: the same note).
-// The words (John R Reeves III, MHA, 2026-11-25): a slow device OR a busy network reads as slow (mp-seat-speed.js,
-// the meter's note), so the note names both and says what to try.
-export const SEAT_SLOW_TEXT = 'The game could not keep full speed, so you were not seated. A slow device or busy Wi-Fi can cause this. Try a plugged-in computer or another network.';
+// The words (0.9.6 version test, 2026-12-21: the old words blamed the player's device and Wi-Fi on a wired office PC,
+// where the room's own load is as likely): what happened, that it costs nothing (the room server closes a refused
+// seat's lease server_closed: no cooldown; a seat the watch removes is closed so too), and what to do.
+export const SEAT_SLOW_TEXT = 'The game could not keep full speed on this seat, so you were not seated. No cooldown applies and your horse is as it was. Please try again in a moment.';
 export const SEAT_OPERATOR_TEXT = 'An operator ended your seat.';
 // The lobby's note codes (room-closing.js markSeatEndNote: lower case letters and underscores, at most 24).
 export const SEAT_SLOW_NOTE = 'slow_device';
 export const SEAT_OPERATOR_NOTE = 'operator_end';
+// WHAT THE ROOM CAN DO (0.9.7, 2026-12-21): the room's welcome announces it (welcome.caps), so a newer seat page
+// served by the site against an older room server (the house tree) keeps that room's own behaviour. A welcome
+// with no caps (an older room) offers none of them.
+//   slowClose: the room server closes a speed-gate refused seat's lease itself (manager.mjs slowRefusedClose), so the
+//     page does not close it; without it the page closes the lease 'abandon' as before.
+//   streamHere: the room counts a streamed seat's "I'm here" (T.streamHere); without it the page sends nothing.
+export const ROOM_CAPS = Object.freeze({ slowClose: true, streamHere: true });
+export function roomCapOf(welcome, name) {
+  const caps = welcome && typeof welcome === 'object' ? welcome.caps : null;
+  return !!(caps && typeof caps === 'object' && caps[name] === true);
+}
 // THE SEAT WHOSE OWN GAME LOST THE NETWORK (DOC Home, 2026-11-27; doc-home spike/NOTES.md 21 and 24): 'network', a
 // seat on its shadow link whose game already shows a network error (its report's net_err). Handed the station it
 // would never race (its station goes stale, it is never entered), so it is not seated and can join again. Seen when

@@ -227,7 +227,8 @@ export function streamSeatMetas(doc = globalThis.document) {
   return {
     lobby,
     key: key && /^[A-Za-z0-9._-]{1,40}$/.test(key) ? key : null,
-    expect: lobby && typeof roomServerUrl === 'string' && roomServerUrl.startsWith('https://') && signalHost ? { roomServerUrl, signalHost } : null,
+    // hostLan: a member or home host's streamed seat page (meta doc-room-host-lan 1; room-seat-handoff.js seatMetas).
+    expect: lobby && typeof roomServerUrl === 'string' && roomServerUrl.startsWith('https://') && signalHost ? { roomServerUrl, signalHost, ...(read('doc-room-host') === '1' ? { host: true } : {}), ...(read('doc-room-host-lan') === '1' ? { hostLan: true } : {}) } : null,
   };
 }
 

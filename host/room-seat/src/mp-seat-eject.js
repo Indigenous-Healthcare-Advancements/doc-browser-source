@@ -119,16 +119,17 @@ export function createRaceWatch() {
 // ({ owed: false }). leave(): the seat's own leave (its card look, then the close up the link). show(text): the
 // message line. notice: the room asked (T.eject): a Rev C seat, or a Japanese one with nothing owed, says the card
 // is being saved; a player's own leave shows nothing new.
-export async function finishThenSave({ jp, finishRace = async () => ({ owed: false }), leave, show, notice = true }) {
-  if (!jp) {
+// wait: finish an owed race first (a Japanese game always; any game on the member's own leave, createSeatLeave ownWait).
+export async function finishThenSave({ jp, wait = jp, finishRace = async () => ({ owed: false }), leave, show, notice = true }) {
+  if (!wait) {
     if (notice) show(EJECT_TEXT.saving);
-    return { jp: false, owed: false, finished: false, left: await leave() };
+    return { jp: !!jp, owed: false, finished: false, left: await leave() };
   }
   let r = null;
   try { r = await finishRace(); } catch { r = null; }
   const owed = !!(r && r.owed === true);
   if (!owed && notice) show(EJECT_TEXT.saving);
-  return { jp: true, owed, finished: owed && r.finished === true, why: owed ? r.why ?? null : null, left: await leave() };
+  return { jp: !!jp, owed, finished: owed && r.finished === true, why: owed ? r.why ?? null : null, left: await leave() };
 }
 
 // EVERY leave of the seat page (#169): the Leave button, autoLeave, the room's eject ask, the page's own ends and
@@ -136,13 +137,18 @@ export async function finishThenSave({ jp, finishRace = async () => ({ owed: fal
 // (phase 'ejecting', the button off), then the raw leave (its card look, then the close). One run at a time: a second
 // call while one runs gets the same promise, so a Leave during the wait never closes before the race is saved.
 // isJp(): a Japanese game with its card in. rawLeave(reason): mp-seat.js leave.
-export function createSeatLeave({ isJp, finishRace, rawLeave, show, setPhase = () => {}, setBusy = () => {} }) {
+// ownWait(): the member's OWN leave (not the room's eject ask) of a seat with its card in a running board, on ANY game:
+// an owed race is finished first there too (retest of build 2, 2026-12-21: a Rev C Rebalanced home host seat left at
+// the results, before the post-race write, and the race was lost). The room's eject ask on Rev C and Rev D leaves as
+// before (the room times that ask after the post-race write).
+export function createSeatLeave({ isJp, ownWait = () => false, finishRace, rawLeave, show, setPhase = () => {}, setBusy = () => {} }) {
   let running = null;
   function leave(reason = 'finish', { asked = false } = {}) {
     if (running) return running;
     const jp = !!isJp();
-    if (jp) { setPhase('ejecting'); setBusy(true); }
-    running = finishThenSave({ jp, finishRace, leave: () => rawLeave(reason), show, notice: asked });
+    const wait = jp || (!asked && !!ownWait());
+    if (wait) { setPhase('ejecting'); setBusy(true); }
+    running = finishThenSave({ jp, wait, finishRace, leave: () => rawLeave(reason), show, notice: asked });
     return running;
   }
   return { leave, get running() { return running !== null; } };

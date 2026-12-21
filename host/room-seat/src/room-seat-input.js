@@ -26,6 +26,12 @@
 // named reason (the pad's arrange mode) beside suspend(), so closing the rebind panel or the leave check while the
 // pad is being arranged does not let input through; unholdWhenIdle(reason) lifts it only once no controller button
 // is down, so a press resting when arrange mode ends never reaches the game.
+//
+// THE CARD BUTTON AT THE ATTRACT SCREEN ONLY (John R Reeves III, MHA, 2026-12-15, after the DOC @ Home race run:
+// card presses during play threw the game's CARD ERROR, as players' stray presses do on cabinets): setCardGate(fn)
+// lets the card button through only while fn() says yes (the seat page: the game is at its attract screen, STATE 0,
+// where a horse is entered or a new one made). Every other moment the card button presses nothing. The page's own
+// presses (putting a card back for the next race) come at the attract screen too, so they pass.
 
 import { createInputState, bindKeyboard, PLAYER_BLOCKED, STANDARD_GAMEPAD_MAP, DEFAULT_KEYBOARD_MAP, JOYPAD, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_ID_JOYPAD_MASK } from './input-map.js';
 import { allocateInputBuffer, writeInputMask, clearInput } from './seat-feel.js';
@@ -184,7 +190,10 @@ export function createRoomSeatInput({ win = globalThis.window, storage, party = 
   // The party page's buttons (a party panel only; see THE PARTY PANEL).
   let partyMask = 0;
   let partyTimer = 0;
-  const mask = (port) => (port === 0 && !inner.suspended() ? (inner.mask(0) | touchMask | partyMask) & ~BLOCKED_MASK : inner.mask(port));
+  let cardGate = null;
+  const CARD_BIT = 1 << SEAT_ACTION_IDS.card;
+  const cardOff = () => (cardGate && !cardGate() ? CARD_BIT : 0);
+  const mask = (port) => (port === 0 && !inner.suspended() ? (inner.mask(0) | touchMask | partyMask) & ~BLOCKED_MASK & ~cardOff() : inner.mask(port));
   // The input state as input-map.js makes it, with the pad's presses folded into port 0.
   const input = Object.freeze({
     onKey: inner.onKey,
@@ -202,6 +211,9 @@ export function createRoomSeatInput({ win = globalThis.window, storage, party = 
     releaseAll() { clearTouch(); inner.releaseAll(); },
     setMaps(maps) { clearTouch(); inner.setMaps(maps); },
     suspend(on) { asked = !!on; applySuspend(); },
+    // fn: () => boolean, true while the card button may reach the game (null: always). Rewrites the mask at once.
+    setCardGate(fn) { cardGate = typeof fn === 'function' ? fn : null; writeInputMask(i32, 0, mask(0)); },
+    cardGateTick() { writeInputMask(i32, 0, mask(0)); },
     suspended: inner.suspended,
     onChange(fn) { const off = inner.onChange(fn); padListeners.add(fn); return () => { off(); padListeners.delete(fn); }; },
   });

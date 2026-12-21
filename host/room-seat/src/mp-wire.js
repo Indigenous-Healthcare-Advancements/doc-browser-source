@@ -44,6 +44,9 @@ export const T = Object.freeze({
   // { kind: 'idle', races }: races sat out in a row (the next one sat out frees the seat); races 0: the seat entered a
   // race, the warning is over. Only to a seat that named the idle reason in its hello. A page without it ignores it.
   notice: 23,
+  // "I'M HERE" ON A STREAMED SEAT (0.9.7; the browser seat's report field here): seat -> room, empty: one press. The
+  // station counts it into its report's here; the room server allows one reset per warning it showed (manager.mjs).
+  streamHere: 24,
 });
 
 // The build a lab ticket is bound to (MULTIPLAYER_SERVER.md 4.1 item 3): a
@@ -129,6 +132,12 @@ function cleanReport(r) {
     entered: r.entered === true,
     station: reportInt(r.station, 16),
     state: reportInt(r.state, 0xff),
+    // A NEW HORSE being made on this seat (its first save not landed yet; 0.9.6): the room's idle count reads it as
+    // playing (tools/room-server/idle-seats.mjs), since some games hold no card while the horse is made (DOC II).
+    making: r.making === true,
+    // "I'm here" presses on this seat so far (0.9.6): the room's idle count starts again when it goes up
+    // (tools/room-server/manager.mjs idleActive). null from an older seat page.
+    here: reportInt(r.here, 0xffff),
     // DOC II: the lane of this seat's own horse (mp-seat-auto.js countWatch 'lane'); null for every other game.
     lane: reportInt(r.lane, 11),
     netErr: reportInt(r.netErr, 0xffff),

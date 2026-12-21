@@ -53,6 +53,30 @@ export function restText(iso, { now = Date.now(), fmt = null } = {}) {
   return at ? `Resting until ${at}` : 'Resting';
 }
 
+// A name the lobby files a horse under only while it has none of its own (doc-arcade lib/placeholderName,
+// lib/roomCabinet ROOM_UNNAMED_FOAL, roomSeatSwap's "Unnamed horse"): never taken over a name the page knows.
+const STAND_IN = /^(unnamed( horse| foal)?|your horse|your new horse|a new horse|new horse)$/i;
+/**
+ * The lobby's own name for the horse in the seat now (the `horses` answer's current row), or '' (no current row, or a
+ * stand-in). The page takes it over its own (2026-12-21 version test: after a race renamed the horse, "Which horse
+ * next?" still said the name of its first save).
+ */
+export function currentRowName(body) {
+  const b = body && typeof body === 'object' ? body : null;
+  if (!b || !Array.isArray(b.horses)) return '';
+  const h = b.horses.find((x) => x && x.current === true);
+  const n = h ? clean(h.name) : '';
+  return n && !STAND_IN.test(n) ? n : '';
+}
+/** "Saved Dec 21, 6:24 AM": a horse's first save (the lobby's born_at), in the player's own clock; '' when unknown. */
+export function bornText(iso, { fmt = null } = {}) {
+  const t = typeof iso === 'string' ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return '';
+  let at = '';
+  try { at = fmt ? fmt(new Date(t)) : new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch { at = ''; }
+  return at ? `Saved ${at}` : '';
+}
+
 /**
  * chooserView(body, opts) -> what the panel shows. Pure.
  *   body   the lobby's 200 answer to `horses`
@@ -84,7 +108,15 @@ export function chooserView(body, { currentName = '', mode = 'change', now = Dat
     const rest = restText(h.resting_until, { now, fmt });
     if (rest) notes.push(rest);
     if (h.check_hold === true) notes.push('Waiting on a race check');
-    rows.push({ key: `h:${h.id}`, kind: 'horse', label: name, notes, current, disabled: !canSwap || current, pick: { horseId: h.id, name } });
+    rows.push({ key: `h:${h.id}`, kind: 'horse', label: name, notes, current, disabled: !canSwap || current, pick: { horseId: h.id, name }, bornAt: h.born_at });
+  }
+  // TWO HORSES OF ONE NAME (2026-12-21 version test: two rows both "Unnamed foal", no way to tell them apart): each row
+  // whose name another row shares says when it was first saved (the lobby's born_at), so the two can be told apart.
+  const seen = new Map();
+  for (const r of rows) seen.set(r.label.toLowerCase(), (seen.get(r.label.toLowerCase()) || 0) + 1);
+  for (const r of rows) {
+    if (seen.get(r.label.toLowerCase()) > 1) { const t = bornText(r.bornAt, { fmt }); if (t) r.notes.push(t); }
+    delete r.bornAt;
   }
   const left = Number.isSafeInteger(b.new_left) ? b.new_left : 0;
   if (b.new_horse === true && left > 0) {

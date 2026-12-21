@@ -96,7 +96,7 @@ export function seatReportOf(state, pageErrors) {
   const c = b.counts || b.watch.reduce(countWatch, newWatchCounts());
   return {
     phase: state.phase, f: smp ? smp.f : 0, comm2: smp && smp.status ? smp.status.comm2 : null, scene: c.scene, races: c.races,
-    entries: c.entries, entered: c.entered === true, station: c.station, state: c.state, ...(c.lane != null ? { lane: c.lane } : {}),
+    entries: c.entries, entered: c.entered === true, station: c.station, state: c.state, making: !!(state.newHorse && !state.newHorse.created), here: Number.isInteger(state.herePresses) ? state.herePresses : 0, ...(c.lane != null ? { lane: c.lane } : {}),
     netErr: c.netErr, netErrOn: c.netErrOn, cardWrites: state.cardWrites, boardErrors: b.errors.length, pageErrors: pageErrors.count,
     lastError: pageErrors.last || (b.errors.length ? String(b.errors[b.errors.length - 1]) : null),
     closing: state.leaseClosing || null,
