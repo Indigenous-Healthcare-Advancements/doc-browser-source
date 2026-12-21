@@ -47,7 +47,7 @@ import { parseNetem, createNetem } from './mp-netem.js';
 import { encodeSeatReport, reportText } from './mp-wire.js';
 import { createSeatLeave, createRaceWatch, isJpGame, EJECT_TEXT } from './mp-seat-eject.js';
 import { closingFromReply, ejectAfterRace, closingNoticeText, closeBudget, LEAVE_SETTLE_MS, POST_MS, DEADLINE_MARGIN_MS } from './room-closing.js';
-import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, SEAT_SLOW_NOTE, roomCapOf, roomEndOfSeat, SEAT_END_REASONS, SEAT_IDLE_WARN_TEXT, seatNoticeOf } from './room-closing.js';
+import { ROOM_RESTART_REASON, ROOM_RESTART_TEXT, markRoomRestartNote, markSeatEndNote, SEAT_WAITING_END_CODE, SEAT_SLOW_NOTE, roomEndOfSeat, SEAT_END_REASONS, SEAT_IDLE_WARN_TEXT, seatNoticeOf } from './room-closing.js';
 import { createPublicPolicy } from './mp-public.js';
 import { roomSeatIntake, seatMetas, isReload, handoffIceServers, mainViewIceServers, isRoomSlot, seatWaitCard, horseLabel, serverNow, wayBackWords, homeMainWhepUrl, partyPanel, partyHandoffKey, hiddenSeatTitle } from './room-seat-handoff.js';
 import { createSeatLease, readCheckout } from './seat-lease.js';
@@ -812,7 +812,7 @@ function openSession(view, name, gen) {
 }
 if (handoff) session = openSession(handoff, handoff.horse_name, 0);
 const lease = handoff ? {
-  start: () => session.lease.start(), stop: () => session.lease.stop(), close: (reason) => session.lease.close(reason), closeOwed: () => session.lease.closeOwed(),
+  start: () => session.lease.start(), stop: () => session.lease.stop(), close: (reason, opts) => session.lease.close(reason, opts), closeOwed: () => session.lease.closeOwed(),
   checkout: (o) => session.lease.checkout(o), beatNow: () => session.lease.beatNow(), timeLeft: () => session.lease.timeLeft(),
   facts: () => session.lease.facts(), closing: () => session.lease.closing(), state: () => session.lease.state(), trouble: () => session.lease.trouble(),
   get stats() { return session.lease.stats; },
@@ -1597,7 +1597,8 @@ if (roomSeat && handoff) window.addEventListener('pagehide', () => { leavePlace(
 // keepalive, so it is not left to run out: no race ran on it and nothing is owed.
 function closeUnseated() {
   if (stationMine || !lease || state.leaseEnd || raceWatch.owed() || savesOwed() > 0 || state.refused === 'used') return;
-  lease.close('abandon').catch(() => {}); // not the member's Leave: never charged (0.9.6 item 9)
+  // The speed gate's refusal says so (slow): the lobby closes it no-fault, as the refusal's words promise.
+  lease.close('abandon', { slow: !!(state.roomEnd && state.roomEnd.why === SEAT_SLOW_NOTE) }).catch(() => {}); // not the member's Leave: never charged (0.9.6 item 9)
 }
 // THE LOCKOUT FIX (lockout report row 3, 2026-12-09): a seat whose station was never its own (the room refused it, the
 // speed gate, the room restarted or the link dropped while it waited) closes its lease too, so the member's next
@@ -1610,13 +1611,13 @@ function closeHook(why) {
   // The owed race's close went up already (finishRace's closeOwed answered): a second close would only be refused 'not
   // open' and logged as a false page error (review of doc-web #54).
   if (state.raceFinish && state.raceFinish.closing !== null) return;
-  // The speed gate's refusal (the room's slow end before the station was ours): the room server closes this lease
-  // server_closed, no fault and no cooldown (manager.mjs slowRefusedClose); a close from here would only race it.
-  // Only a room that says so (its welcome's caps.slowClose): an older room server never closes it, so the page does.
-  if (why === SEAT_SLOW_NOTE && neverSeated && roomCapOf(settings, 'slowClose')) return;
+  // The speed gate's refusal (the room's slow end before the station was ours): closed here too, tagged slow, whatever
+  // the room is. The lobby closes it no-fault (server_closed, no cooldown, at most 3 an hour), as the room server's own
+  // close (manager.mjs slowRefusedClose) does; whichever lands first, the other is 'already ended'. The live retest of
+  // 2026-12-21 had the page's untagged abandon land first and stamp the 180 s seat cooldown.
   // The member's own Leave is seat_closed (no reason); a never-seated end of ours (refused, restart, the link or the
   // files) is 'abandon', which an unmade New horse is never charged for (0.9.6 item 9).
-  lease.close(why === 'left' ? null : 'abandon').then((r) => { state.leaseClose = r; if (!r.ok) notePageError(`lease close ${r.status}${r.code ? ` ${r.code}` : ''}`); }, () => { state.leaseClose = { ok: false, status: 0, code: 'threw' }; });
+  lease.close(why === 'left' ? null : 'abandon', { slow: why === SEAT_SLOW_NOTE && neverSeated }).then((r) => { state.leaseClose = r; if (!r.ok) notePageError(`lease close ${r.status}${r.code ? ` ${r.code}` : ''}`); }, () => { state.leaseClose = { ok: false, status: 0, code: 'threw' }; });
 }
 // The link's end: the board, signalling and the peer.
 function dropLink() {

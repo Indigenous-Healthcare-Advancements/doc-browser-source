@@ -1236,7 +1236,9 @@ async function backToLobby(words, { close = false } = {}) {
   // The speed gate's refusal (never seated): the room server closes the lease server_closed, no fault and no cooldown
   // (manager.mjs slowRefusedClose); a close from here would only race it.
   // Only a room that says so (its welcome's caps.slowClose): an older room server never closes it, so the page does.
-  const closeLease = close || (neverSeated() && !(state.roomEndReason === SEAT_SLOW_REASON && roomCapOf(state.welcome, 'slowClose')));
+  const closeLease = close || neverSeated();
+  // The speed gate's refusal: an abandon tagged slow, which the lobby closes no-fault (as mp-seat.js closeHook).
+  const slowClose = !close && neverSeated() && state.roomEndReason === SEAT_SLOW_REASON;
   // A new horse whose first save was refused: its card stays in the stash for the staff (mp-seat.js NEW_HORSE_KEPT_TEXT).
   const kept = state.newHorse && !state.newHorse.created && state.newHorse.refused;
   if (kept) say(NEW_HORSE_WORDS.kept); else if (words) say(words);
@@ -1246,7 +1248,7 @@ async function backToLobby(words, { close = false } = {}) {
     // Every lease of the visit (Change horse): the lease playing now as before, and each earlier one lands what it can
     // (the lobby ended those in the swap: no beat, no close; what is left stays in the stash for the late save).
     const older = chain.all().filter((l) => l !== lobby).map((l) => l.endDrain(LEAVE_DRAIN_MS).catch(() => null));
-    if (closeLease) { const r = await lobby.leave(); state.lobbyLeave = r; } else state.lobbyEnd = await lobby.endDrain();
+    if (closeLease) { const r = await lobby.leave(undefined, slowClose ? { reason: 'abandon', slow: true } : {}); state.lobbyLeave = r; } else state.lobbyEnd = await lobby.endDrain();
     await Promise.all(older);
   }
   if (facadeOn) { facadeTell('end', { text: msg.textContent || '', returnPath: handoff.return_path }); return; }

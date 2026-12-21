@@ -136,14 +136,15 @@ export function createStreamLobby({
       return true;
     },
     /** The seat's own Leave, after the link has gone: land what it can (at most ms), then close the lease. */
-    async leave(ms = LEAVE_DRAIN_MS) {
+    // close: { reason, slow } for seat-lease.js close (the speed gate's refusal: abandon, slow); none for a Leave.
+    async leave(ms = LEAVE_DRAIN_MS, close = {}) {
       const d = queue ? await queue.drain(ms) : { left: 0 };
       ackLanded();
       const owed = queue ? queue.state().pending + queue.state().held : 0;
       let closed;
       if (ended) closed = { ok: false, status: 0, code: 'ended' };
       else if (owed > 0) { lease.stop(); closed = { ok: false, status: 0, code: 'saves_owed' }; }
-      else closed = await lease.close();
+      else closed = close && close.reason === 'abandon' ? await lease.close('abandon', { slow: close.slow === true }) : await lease.close();
       stats.closed = closed;
       return { left: d.left, owed, closed };
     },
