@@ -418,6 +418,7 @@ const pageErrors = { count: 0, last: null };
 // presses "Report a problem" and then Send. Every line is scrubbed as it is kept (no address, no token, no query).
 const seatLog = createSeatLog({ max: 80 });
 const boardLog = createSeatLog({ max: 20 });
+if (metas.pin) seatLog.add('build', `doc-web ${metas.pin}`);
 const notePageError = (t) => { pageErrors.count++; pageErrors.last = reportText(String(t)); seatLog.add('error', t); };
 if (seatInputFault) notePageError(seatInputFault);
 if (typeof window.addEventListener === 'function') {
@@ -468,7 +469,7 @@ const state = { phase: 'connecting', refused: null, settings: null, hasCard: fal
   cardWrites: 0, cardAcks: [], link: null, rtc: null, gone: false, goneReason: null, left: null, mode: roomSeat ? 'room' : 'lab', leaseEnd: null, roomEnd: null };
 // THE CARD BUTTON AT THE ATTRACT SCREEN ONLY (room-seat-input.js setCardGate; John R Reeves III, MHA, 2026-12-15):
 // the card button reaches the game only while its STATE is the attract screen's 0 (or not yet known), never in play.
-if (seatInput) seatInput.input.setCardGate(() => { const st = gameStateNow(); return !Number.isInteger(st) || st === 0; });
+if (seatInput) seatInput.input.setCardGate(() => { const st = gameStateNow(); const ok = !Number.isInteger(st) || st === 0; if (!ok && Date.now() - gateTraceAt > 5000) { gateTraceAt = Date.now(); cardTrace('gate shut'); } return ok; });
 // THE GAME'S STATE AS THE CARD RULES READ IT (the card gate above, cardInPlay, gameTookCard, the new horse's insert
 // watch). A STATE that has not moved since the game's own eject of this card is left over, not the game holding a card:
 // it reads 0. DOC II's seat card word (mp-entry-watch.js DOC2_SEAT_CARD_WORD) reads 0 after the game hands the card
@@ -479,6 +480,20 @@ if (seatInput) seatInput.input.setCardGate(() => { const st = gameStateNow(); re
 // (cardGen is read only once an eject was seen: the gate is first asked before cardGen's own line runs.)
 // DOC II only (doc2, doc2en: STALE_CARD_STATE_RELEASES), the one game whose seat card word was seen left over.
 function gameStateNow() { return state.cardOut && handoff && STALE_CARD_STATE_RELEASES.includes(handoff.release) ? cardStateAfterEject(state.board.counts.state, state.cardOut, cardGen) : state.board.counts.state; }
+// THE CARD TRACE (DOC II New horse put-back, live retest 2026-12-21: #138 did not clear it, so evidence first). Every
+// card event of the room seat adds one line to the page's own log, which "Report a problem" sends: the event, then
+// gen (the reader's generation), in (reader.in), outs, st (STATE as the watch counts it), now (gameStateNow), byte (DOC
+// II's card word low byte as it is), out (the last eject: its STATE, m if moved, its age in s), nh (new horse keep:
+// k kept, w the insert watch). A line never throws and never changes anything.
+let gateTraceAt = 0;
+function cardFacts() {
+  try {
+    const c = state.board.counts; const o = state.cardOut;
+    const nh = typeof newHorseKeep !== 'undefined' && newHorseKeep ? `${newHorseKeep.kept ? 'k' : '-'}${newHorseInsert ? 'w' : ''}` : (newHorseInsert ? 'w' : '-');
+    return `gen ${cardGen} in ${reader.in ? 1 : 0} outs ${reader.outs} st ${c.state ?? '-'} now ${gameStateNow() ?? '-'} byte ${c.cardByte ?? '-'} out ${o ? `${o.state ?? '-'}${o.moved ? 'm' : ''}/${o.gen}/${Math.round((Date.now() - o.at) / 1000)}s` : '-'} nh ${nh}`;
+  } catch { return '(facts not ready)'; }
+}
+function cardTrace(what) { if (handoff) seatLog.add('card', `${what} | ${cardFacts()}`); }
 // RELAY RENEWAL (room-relay-refresh.js): a seat holding a relay set asks for a fresh one when it must link again (a
 // reconnect, the main view's next try) and its set has run out or is about to. A seat never handed a relay: null.
 const relayRefresh = handoff && !homeAllow ? createRelayRefresh({ handoff, leaseId: () => (session && session.view && session.view.lease_id) || handoff.lease_id }) : null;
@@ -1259,6 +1274,8 @@ function maybeStart() {
   board.onerror = () => { st.errors.push('board worker error'); if (handoff) { boardDead = true; endRoomSeat('bug', END_TEXT.bug, 0, 'board worker error'); } };
   board.onmessage = (e) => {
     const m = e.data;
+    // (The card trace: the reader's own events as they come, before the page acts on them.)
+    if (m && (m.type === 'card-in' || m.type === 'card-out')) cardTrace(`${m.type} m.gen ${m.gen ?? 0}${(m.gen ?? 0) !== cardGen ? ' (not this card)' : ''}`);
     switch (m.type) {
       case 'ready': st.ready = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } link.postMessage({ type: 'start' }); state.phase = 'linking'; break;
       case 'loaded': st.loaded = true; break;
@@ -1266,6 +1283,7 @@ function maybeStart() {
       case 'watch':
         st.watch.push(...m.changes);
         const stateWas = st.counts.state;
+        const byteWas = st.counts.cardByte;
         for (const w of m.changes) {
           countWatch(st.counts, w);
           // The time this seat's game opened a race's entry (PHASE 1): the DOC 2000 re-insert presses by it.
@@ -1273,6 +1291,7 @@ function maybeStart() {
         }
         if (st.counts.state !== stateWas && state.cardOut) state.cardOut.moved = true; // (gameStateNow: the game's own again)
         if (st.counts.state !== stateWas && seatInput) seatInput.input.cardGateTick();
+        if ((st.counts.state !== stateWas || st.counts.cardByte !== byteWas) && handoff && STALE_CARD_STATE_RELEASES.includes(handoff.release)) cardTrace(`state ${stateWas ?? '-'}>${st.counts.state ?? '-'} byte ${byteWas ?? '-'}>${st.counts.cardByte ?? '-'}`);
         break;
       case 'card-write': {
         writeSeq++;
@@ -1315,6 +1334,7 @@ function maybeStart() {
         // state: the game's STATE at its eject; moved: STATE changed since (gameStateNow).
         state.cardOut = { at: Date.now(), gen: cardGen, n: reader.outs, state: state.board.counts.state, moved: false };
         if (seatInput) seatInput.input.cardGateTick();
+        cardTrace('card-out done');
         // (A release with the card out chooser, or a card out the member asked the chooser for, puts the card back after
         // the member's Keep or change: reinsertAfterChoice.)
         if (handoff && REINSERT_RELEASES.has(handoff.release) && !cardOutChooser(handoff.release) && !asked) autoReinsert(cardGen);
@@ -1386,6 +1406,7 @@ function maybeStart() {
 // another lease); or nothing, when no lease owns that reader or no queue exists yet (noted there).
 function roomCardWrite(gen, bytes) {
   const w = sessions.write(gen, bytes);
+  cardTrace(`write gen ${gen}${!w.session ? ' (no lease)' : w.late ? ' (late)' : ''}`);
   if (!w.session) { if (w.loose) state.looseWrites = (state.looseWrites || 0) + 1; return; }
   if (w.late) { state.lateWrites = (state.lateWrites || 0) + 1; return; }
   lastQueuedSeq = w.seq;
@@ -2156,6 +2177,7 @@ function newHorseCreated({ name }) {
   if (!n) return;
   n.created = true; n.refused = null; n.name = name || null;
   newHorseKeep = { createdAt: Date.now(), kept: false, session };
+  cardTrace(`new horse saved${name ? '' : ' (no name)'}`);
   if (n.name && session) session.name = n.name; // what the chooser's "Keep [name]" says from now on
   state.hasCard = true;
   if (n.held) { n.held = false; if (seatInput) seatInput.unholdWhenIdle('new-horse'); }
@@ -2333,6 +2355,7 @@ async function askChangeHorse() {
 // Change horse with the card in the game: on DOC 2000 (CHANGE_AT_CARD_OUT_RELEASES) the press is kept, and the game's
 // eject after this race opens the chooser; elsewhere the member finishes the game first.
 function cardStillIn() {
+  cardTrace('horse button: still in');
   if (handoff && changeAtCardOut(handoff.release) && chooser && seatCalls) { changeAsked = { session }; msg.textContent = SWAP_TEXT.cardInAsked(horseNow()); return; }
   msg.textContent = SWAP_TEXT.cardIn(horseNow());
 }
@@ -2543,6 +2566,7 @@ async function keepNewHorseCard(gen) {
   let how = 'stopped';
   try { how = await runNewHorseKeep({ insert, nextEntry, going }); } catch { /* judged below */ }
   seatLog.add('keep', `${how} (${state.reinsert ? `${state.reinsert.done}, ${state.reinsert.tries} presses` : 'no run'})`);
+  cardTrace(`keep ${how}`);
   if (how !== 'in' && gen === cardGen && session === s && !reader.in && !state.roomEnd && state.phase === 'seated' && !swapRun && !(chooser && chooser.isOpen())) msg.textContent = REINSERT_HELP_TEXT(horseNow());
 }
 async function cardCameOut(gen, { asked = false } = {}) {
@@ -2660,6 +2684,7 @@ async function autoReinsert(gen, outAt = Date.now(), limit = null) {
   } finally {
     if (reinsertRun === run) reinsertRun = null;
     state.reinsert.done = run.done || 'stopped';
+    cardTrace(`reinsert ${state.reinsert.done} after ${run.tries} presses${run.limit ? ' (bounded)' : ''}`);
     if (run.done === 'in') {
       if (!reader.in) { reader.in = true; reader.inAt = Date.now(); }
       if (!state.roomEnd && (msg.textContent === REINSERT_TEXT(horseNow()) || msg.textContent === REINSERT_HELP_TEXT(horseNow()))) { msg.textContent = SWAP_TEXT.cardNowIn(horseNow()); lineWritten = msg.textContent; }
@@ -3128,6 +3153,7 @@ function reportSnapshot() {
     touch: touchLayout ? touchLayout.mode : null, pad_shown: seatPad ? seatPad.shown() : null, menu_open: menuOpen(), main_on: !!(mainVideo && !mainVideo.hidden),
     status_line: msg.textContent, notice: noticeEl && !noticeEl.hidden ? noticeEl.textContent : null, end_why: endWhy,
     page_errors: pageErrors.count, last_error: pageErrors.last, file_source: fileSource,
+    card_trace: cardFacts(), page_pin: metas.pin || null,
   } }), {});
   const device = guard(() => deviceFacts({ win: window, nav: navigator, doc: document }), {});
   const lines = [...seatLog.lines(), ...boardLog.lines()].sort((a, b) => a.t - b.t);
@@ -3138,7 +3164,7 @@ function reportSnapshot() {
     picture,
     build: ({ note, picture: pic, pictureNote }) => buildSeatReport({
       id, now: at, note, handoff, view, stats, state: seatNow, device, log: lines, logDropped: seatLog.dropped() + boardLog.dropped(),
-      raceNo: races, cardGen, pageBuild: metas.build, picture: pic, pictureNote,
+      raceNo: races, cardGen, pageBuild: metas.pin ? `${metas.build}@${metas.pin}` : metas.build, picture: pic, pictureNote,
     }),
   };
 }

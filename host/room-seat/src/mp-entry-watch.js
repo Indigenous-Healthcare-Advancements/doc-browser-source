@@ -76,6 +76,9 @@ export const DOC2_SEAT_CARD_WORD = 0x0C434A70;
 export const DOC2_SEAT_LANE_WORD = 0x0C492990;
 export function doc2SeatLaneReader() { return (raw) => (raw >>> 0) & 0xffff; }
 export function doc2SeatRaceReader() { return (raw) => ((raw >>> 0) & 0xff ? 1 : 0); }
+// The card word's low byte as it is (the card trace of the seat's problem report, mp-seat.js cardTrace; DOC II New horse
+// put-back, 2026-12-21): doc2SeatStateReader folds every byte but 0 and 3 into 1, and the put-back needs the real one.
+export function doc2CardByteReader() { return (raw) => (raw >>> 0) & 0xff; }
 export function doc2SeatStateReader() { return (raw) => { const v = (raw >>> 0) & 0xff; return v === 0 ? 0 : v === 3 ? ENTERED_STATE : 1; }; }
 export function doc2PhaseReader() {
   let last = 0;
@@ -150,7 +153,7 @@ export const J2K_WATCH = Object.freeze([['state', J2K_STATE_WORD], ['phase', J2K
 export function gameWatchFor(game, seat = 0) {
   const g = String(game || '').toLowerCase();
   // DOC II: the master's STATE and PHASE, both read from the PHASE word through their own readers (a new one per board).
-  if (g === DOC2_GAME) return seat > 0 ? [['state', DOC2_SEAT_CARD_WORD, doc2SeatStateReader()], ['race_on', DOC2_SEAT_RACE_WORD, doc2SeatRaceReader()], ['lane', DOC2_SEAT_LANE_WORD, doc2SeatLaneReader()]]
+  if (g === DOC2_GAME) return seat > 0 ? [['state', DOC2_SEAT_CARD_WORD, doc2SeatStateReader()], ['race_on', DOC2_SEAT_RACE_WORD, doc2SeatRaceReader()], ['lane', DOC2_SEAT_LANE_WORD, doc2SeatLaneReader()], ['card_byte', DOC2_SEAT_CARD_WORD, doc2CardByteReader()]]
     : [['state', DOC2_PHASE_WORD, doc2StateReader()], ['phase', DOC2_PHASE_WORD, doc2PhaseReader()]];
   return g === DOC99_GAME ? J99_WATCH : g === REVD_GAME ? REVD_WATCH : g === DOC2K_GAME ? J2K_WATCH : REVC_WATCH;
 }

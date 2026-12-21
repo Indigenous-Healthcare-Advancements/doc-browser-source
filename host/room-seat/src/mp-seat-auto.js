@@ -80,6 +80,8 @@ export function countWatch(c, w) {
   else if (w[1] === 'station') c.station = Number.isInteger(w[2]) ? w[2] & 0xff : null;
   else if (w[1] === 'race_on') setRaceOn(c, w[2] !== 0 ? 1 : 0);
   // DOC II: the lane this seat's own horse runs in (mp-entry-watch.js DOC2_SEAT_LANE_WORD), 0 to 11.
+  // DOC II: the seat card word's low byte as it is (doc2CardByteReader), for the card trace only; no rule reads it.
+  else if (w[1] === 'card_byte') c.cardByte = Number.isInteger(w[2]) ? w[2] : null;
   else if (w[1] === 'lane') c.lane = Number.isInteger(w[2]) && w[2] >= 0 && w[2] < 12 ? w[2] : null;
   // DOC '99: PHASE 5 to 7 is the race. The watch lists STATE before PHASE, so a STATE change in the same frame is
   // already counted when the flag rises.
