@@ -381,6 +381,9 @@ export function seatMetas(doc = globalThis.document) {
   // so a hand-off is refused there even if the other metas are present.
   return {
     build: read('doc-build'),
+    // pin: the doc-web commit the site serves this page from (doc-arcade room-seat route, meta doc-page-pin, from
+    // room-assets/SOURCE.txt), so a problem report says which page ran. Hex only; anything else is null.
+    pin: (() => { const p = read('doc-page-pin'); return p && /^[0-9a-f]{7,40}$/.test(p) ? p.slice(0, 12) : null; })(),
     roomSeat,
     home: !!home,
     // hostLan: the site's page for a member or home host's room (doc-arcade room-seat route, meta doc-room-host-lan 1):
