@@ -463,6 +463,7 @@ export const JA = Object.freeze({
   'Seat {0}.': '{0}番席です。',
   'Your game is starting.': 'ゲームを起動しています。',
   'This takes 2 to 4 minutes.': '2から4分ほどかかります。',
+  'You join at the next break between races: usually 2 to 4 minutes, up to 6 on a long race.': 'レースの合間に参加します。ふつうは2から4分、長いレースのあとは最大6分ほどです。',
   'Waiting for the room; trying again in {0} s.': 'ルームを待っています。{0}秒後にもう一度試します。',
   'The room refused this seat.': 'ルームがこの席を受け付けませんでした。',
   'Play': '遊ぶ',
