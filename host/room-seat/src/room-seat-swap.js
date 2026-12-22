@@ -178,9 +178,56 @@ export async function runNewHorseKeep({ insert, nextEntry, going }) {
 // DOC II English New horse, lease bd237378: the seat card word stayed non-zero at the attract screen after the eject).
 // The releases the rule applies to (mp-seat.js gameStateNow): DOC II only (review of #138).
 export const STALE_CARD_STATE_RELEASES = Object.freeze(['doc2', 'doc2en']);
-export function cardStateAfterEject(st, cardOut, gen) {
-  if (Number.isInteger(st) && st !== 0 && cardOut && cardOut.gen === gen && cardOut.moved !== true && cardOut.state === st) return 0;
-  return st;
+//
+// RUN 5 OF 2026-12-22 (サナ, the fifth deadlock in a row): the rule above ended at any STATE move and at the page's own
+// press, and the page's own press then shut the card gate under itself (room-seat-input.js masks the card bit while
+// STATE is not 0), so the put-back's press never reached the game, its check read the left-over STATE as the game
+// taking the card ('in' with no press), the page said "still in the game", and the I key stayed dead. Now: from the
+// eject of this card until the reader's own card-in (the insert button's edge, the page's press or the player's, as the
+// board posts it), any STATE reads 0: the card is out. The values the game left while it was out are kept (staleState;
+// staleByte, DOC II's card byte as it is). After the card-in the game holds the card once its card byte (without one,
+// its STATE) leaves the value it held while out; from then (taken) STATE is the game's own again.
+export function cardStateAfterEject(st, cardOut, gen, byte = null) {
+  if (!Number.isInteger(st) || st === 0 || !cardOut || cardOut.gen !== gen || cardOut.taken === true) return st;
+  if (cardOut.back !== true) return 0;
+  if (byte === 0) return 0; // DOC II's card byte: no card in the game
+  if (Number.isInteger(cardOut.staleByte) && Number.isInteger(byte)) return byte === cardOut.staleByte ? 0 : st;
+  return st === cardOut.staleState ? 0 : st;
+}
+/** The eject's bookkeeping on every watch change (mp-seat.js): the left-over values while out, taken once the card is back and the game moved on. */
+export function cardOutWatch(cardOut, st, byte = null) {
+  if (!cardOut || cardOut.taken === true) return cardOut;
+  if (cardOut.back !== true) {
+    if (Number.isInteger(st) && st !== 0) cardOut.staleState = st;
+    if (Number.isInteger(byte) && byte !== 0) cardOut.staleByte = byte;
+    return cardOut;
+  }
+  if (Number.isInteger(st) && st !== 0 && cardStateAfterEject(st, cardOut, cardOut.gen, byte) !== 0) cardOut.taken = true;
+  return cardOut;
+}
+/** A new eject's record: the generation, its time, and the values the game shows at it (0 is no left-over). */
+export function newCardOut({ gen, at, n, st, byte = null }) {
+  return { at, gen, n, state: st, staleState: Number.isInteger(st) && st !== 0 ? st : null, staleByte: Number.isInteger(byte) && byte !== 0 ? byte : null, back: false, taken: false };
+}
+/** A card write after the game's eject of this card, before it went back in: the card file's last flush, not the game holding the card (run 5, 2026-12-22: write 3 came after the save and set the card in again). */
+export function writeAfterEject(cardOut, gen) {
+  return !!cardOut && cardOut.gen === gen && cardOut.back !== true;
+}
+/**
+ * The eject record at each card event, as mp-seat.js wires it (the run-5 replay test drives these same calls).
+ * onWrite: true when the write is the trailing flush (the page does not count the card in); a write after the
+ * card-in proves the game holds the card (taken). onCardIn: the card is back in the reader. onChange: one watch
+ * change at a time (review of #140: a card byte that moves away and back inside one batch is still seen).
+ */
+export function cardOutOnWrite(cardOut, gen) {
+  if (writeAfterEject(cardOut, gen)) return true;
+  if (cardOut && cardOut.gen === gen && cardOut.back === true) cardOut.taken = true;
+  return false;
+}
+export function cardOutOnCardIn(cardOut) { if (cardOut) cardOut.back = true; return cardOut; }
+export function cardOutOnChange(cardOut, counts, w) {
+  if (cardOut && w && (w[1] === 'state' || w[1] === 'card_byte')) cardOutWatch(cardOut, counts.state, counts.cardByte);
+  return cardOut;
 }
 export const NEW_HORSE_INSERT_WINDOW_MS = 180_000;
 export function newHorseInsertDue({ ended, hasCard, gameState, reinserting, cardGivenBack, chooserOpen, quietMs = Infinity }) {
