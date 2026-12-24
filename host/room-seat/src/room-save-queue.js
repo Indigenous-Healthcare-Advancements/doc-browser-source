@@ -140,6 +140,9 @@ const toB64 = (bytes) => {
  *                 'race_count' (409), 'rejected' (422) or 'refused' (any other held answer)
  *   onOtherHorse  ({ seq, status }) ONCE per queue: a held answer with the code 'other_horse' (the card written is
  *                 not this lease's horse). The write stays held, in the stash; nothing is retried.
+ *   dropOtherHorse  DOC II (doc2, doc2en; run 7 of 2026-12-24): on each other horse answer, that write and every
+ *                 write above the last landed seq leave the queue, the held list and the stash (stash.drop): the game
+ *                 made a new horse over this lease's card, and none of them can ever be this horse's save.
  * Returns { write(bytes) -> seq, drain(ms) -> { left }, state(), stats(),
  *   unstashed() (writes neither landed nor kept in the stash, queued or held),
  *   heldOther() (the held writes refused as another horse's card), stop() }.
@@ -148,7 +151,7 @@ export function createSaveQueue({
   handoff, firstSeq, stash = null, memberHash = null, edition = null,
   nonce = () => null, refreshNonce = async () => null, timeLeft = () => 0,
   onChange = () => {}, onNote = () => {},
-  newHorse = false, cardName = null, onCreated = () => {}, onFirstRefused = () => {}, onOtherHorse = () => {},
+  newHorse = false, cardName = null, onCreated = () => {}, onFirstRefused = () => {}, onOtherHorse = () => {}, dropOtherHorse = false,
   fetchImpl = globalThis.fetch ? globalThis.fetch.bind(globalThis) : null,
   setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t),
   now = () => Date.now(), timeoutMs = REQUEST_TIMEOUT_MS,
@@ -201,15 +204,47 @@ export function createSaveQueue({
   // other horse is read only once the lease's horse has a card (created).
   let otherTold = false;
   function sawHeld(item, r) {
+    if (r && r.status === 409 && isTornCard(r.body)) item.torn = true; // (dropOther)
     if (created && isOtherHorse(r)) {
       item.other = true;
       stats.otherHorse = (stats.otherHorse || 0) + 1;
+      if (dropOtherHorse) dropOther(item); // DOC II: the other horse's writes go before the page is told
       if (otherTold) return;
       otherTold = true;
       try { onOtherHorse({ seq: item.seq, status: r.status }); } catch { /* the page's */ }
       return;
     }
     sawFirstRefused(item, r);
+  }
+  // DOC II's other horse (dropOtherHorse): every write above the last landed seq goes, from the queue, the held list
+  // and the stash (after their own puts, so none comes back). The page then owes nothing for this horse.
+  // The lists change at once (before the page is told, so its words see nothing owed); the stash after the puts.
+  let dropping = Promise.resolve();
+  // item: the write refused as another horse. It and the writes after it go. Below it, a held write of this lease's
+  // own horse (a post-race write held for its nonce, a stale gap) stays held and in the stash for its late save
+  // (review of #142); only a write held as TORN above the last landed seq goes with them: DOC II tears a card only
+  // while a new horse is made on it, so on a lease with a horse that is the other horse's card too (run 7, seq 5).
+  function dropOther(item) {
+    const landedFloor = stats.landedSeq === null ? firstSeq - 1 : stats.landedSeq;
+    const floor = Math.max(landedFloor, item.seq - 1);
+    const goes = (x) => x.seq > floor || (x.torn === true && x.seq > landedFloor);
+    const gone = [...queue, ...heldItems].filter(goes);
+    if (!gone.length) return dropping;
+    for (const x of gone) loose.delete(x);
+    for (let i = queue.length - 1; i >= 0; i--) if (goes(queue[i])) queue.splice(i, 1);
+    for (let i = heldItems.length - 1; i >= 0; i--) if (goes(heldItems[i])) { heldItems.splice(i, 1); stats.held = Math.max(0, stats.held - 1); }
+    stats.otherDropped = (stats.otherDropped || 0) + gone.length;
+    dropping = (async () => {
+      try { await Promise.all(gone.map((x) => x.stashed)); } catch { /* each put settles by itself */ }
+      if (stash && typeof stash.drop === 'function') {
+        try {
+          await stash.drop(handoff.lease_id, floor + 1);
+          for (const x of gone) if (x.seq <= floor && typeof stash.dropSeq === 'function') await stash.dropSeq(handoff.lease_id, x.seq); // a torn write below it
+        } catch { /* the entries expire */ }
+      }
+      changed();
+    })();
+    return dropping;
   }
   const changed = () => {
     try { onChange(state()); } catch { /* the page's */ }
@@ -280,7 +315,7 @@ export function createSaveQueue({
     const kind = classifySave(r);
     const ls = r.body ? r.body.last_seq : undefined;
     if (kind === 'stale' && Number.isSafeInteger(ls) && ls > item.seq) note(`stale_seq last_seq ${ls} above seq ${item.seq}`);
-    if (kind !== 'landed' && !(kind === 'stale' && Number.isSafeInteger(ls) && ls >= item.seq)) { if (kind === 'held') sawHeld(item, r); return; } // held, in the stash
+    if (kind !== 'landed' && !(kind === 'stale' && Number.isSafeInteger(ls) && ls >= item.seq)) { if (kind === 'held') { sawHeld(item, r); if (dropOtherHorse && item.other) await dropping; } return; } // held, in the stash
     sawCreated(item, r);
     const i = heldItems.indexOf(item);
     if (i < 0) return;
@@ -341,6 +376,7 @@ export function createSaveQueue({
         if (kind === 'stop') { stop(stopReason(r.status)); break; }
         holdHead(); // 'held': this write is refused, it stays in the stash; the next goes on
         sawHeld(item, r);
+        if (dropOtherHorse && item.other) await dropping; // DOC II: the other horse's writes went (sawHeld)
         changed();
       }
     } finally {
