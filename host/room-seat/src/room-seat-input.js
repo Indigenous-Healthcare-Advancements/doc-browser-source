@@ -193,7 +193,16 @@ export function createRoomSeatInput({ win = globalThis.window, storage, party = 
   let cardGate = null;
   const CARD_BIT = 1 << SEAT_ACTION_IDS.card;
   const cardOff = () => (cardGate && !cardGate() ? CARD_BIT : 0);
-  const mask = (port) => (port === 0 && !inner.suspended() ? (inner.mask(0) | touchMask | partyMask) & ~BLOCKED_MASK & ~cardOff() : inner.mask(port));
+  // THE START GATE (DOC II, run 7 of 2026-12-24): fn(pressed) says whether Start may reach the game; pressed is true
+  // while Start is down, so the page can say why at the press. null: always.
+  let startGate = null;
+  const START_BIT = 1 << SEAT_ACTION_IDS.start;
+  const startOff = (raw) => (startGate && !startGate((raw & START_BIT) !== 0) ? START_BIT : 0);
+  const mask = (port) => {
+    if (port !== 0 || inner.suspended()) return inner.mask(port);
+    const raw = (inner.mask(0) | touchMask | partyMask) & ~BLOCKED_MASK;
+    return raw & ~cardOff() & ~startOff(raw);
+  };
   // The input state as input-map.js makes it, with the pad's presses folded into port 0.
   const input = Object.freeze({
     onKey: inner.onKey,
@@ -214,6 +223,8 @@ export function createRoomSeatInput({ win = globalThis.window, storage, party = 
     // fn: () => boolean, true while the card button may reach the game (null: always). Rewrites the mask at once.
     setCardGate(fn) { cardGate = typeof fn === 'function' ? fn : null; writeInputMask(i32, 0, mask(0)); },
     cardGateTick() { writeInputMask(i32, 0, mask(0)); },
+    // fn: (pressed) => boolean, true while Start may reach the game (null: always). Rewrites the mask at once.
+    setStartGate(fn) { startGate = typeof fn === 'function' ? fn : null; writeInputMask(i32, 0, mask(0)); },
     suspended: inner.suspended,
     onChange(fn) { const off = inner.onChange(fn); padListeners.add(fn); return () => { off(); padListeners.delete(fn); }; },
   });

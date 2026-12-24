@@ -152,6 +152,23 @@ export async function openStash(idb, {
         await finished(tx);
       });
     },
+    // One readwrite transaction: the key range [lease, fromSeq] and up (DOC II, run 7: the other horse's writes,
+    // which can never be this lease's horse's, room-save-queue.js dropOtherHorse).
+    drop(leaseId, fromSeq) {
+      return op('drop', async () => {
+        const tx = db.transaction(STASH_STORE, 'readwrite');
+        tx.objectStore(STASH_STORE).delete(keyRange.bound([leaseId, fromSeq], [leaseId, Number.MAX_SAFE_INTEGER]));
+        await finished(tx);
+      });
+    },
+    // One entry (a torn write below the other horse's, dropped with it).
+    dropSeq(leaseId, seq) {
+      return op('dropSeq', async () => {
+        const tx = db.transaction(STASH_STORE, 'readwrite');
+        tx.objectStore(STASH_STORE).delete([leaseId, seq]);
+        await finished(tx);
+      });
+    },
     pending(hash) {
       return op('pending', async () => {
         const t = now();

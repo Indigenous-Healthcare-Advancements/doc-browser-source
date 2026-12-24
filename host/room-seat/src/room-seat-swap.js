@@ -220,6 +220,23 @@ export function cardGateOpen({ st, stale = false, cardIn = false, hasCard = fals
   if (!Number.isInteger(st) || st === 0) return true;
   return !!stale && !cardIn && !!hasCard && !empty;
 }
+/**
+ * NO NEW HORSE WITH A CARD IN HAND (DOC II, run 7 of 2026-12-24): after Keep, with カカサ in the member's hand, Start
+ * ran the game's whole Create New Horse flow on the reader holding カカサ's card; the site refused the save ("the card is
+ * another horse") 4.5 minutes later and the seat closed. While the member holds a card (in the reader, not in the
+ * game) on DOC II, Start does not reach the game and the seat says why at the press (startGateOpen, NEW_HORSE_HELD_TEXT).
+ * If the game enters creation anyway (its seat card byte reads 5 or 6 with no card in: run 6's New horse values,
+ * DOC2_NEW_HORSE_BYTES), the same words go up at once (newHorseWhileHeld).
+ */
+export const DOC2_NEW_HORSE_BYTES = Object.freeze([5, 6]);
+export function holdsCardOnly({ stale = false, cardIn = false, hasCard = false, empty = false }) {
+  return !!stale && !cardIn && !!hasCard && !empty;
+}
+export function startGateOpen(hold) { return !holdsCardOnly(hold); }
+export function newHorseWhileHeld(hold, byte) { return holdsCardOnly(hold) && DOC2_NEW_HORSE_BYTES.includes(byte); }
+// The game entered creation anyway (the byte 5 or 6 trigger): no Insert card advice, the card in hand cannot go in now.
+export const NEW_HORSE_HELD_MAKING_TEXT = (name) => `You hold ${name}, so this new horse can't be saved. Let the game finish its steps (nothing will be saved), or go back to Rooms and choose New horse.`;
+export const NEW_HORSE_HELD_TEXT = (name) => `${name} is in your hand. A new horse can't be made while you hold a card. Press Insert card to play ${name}, or go back to Rooms and choose New horse.`;
 export function newCardOut({ gen, at, n, st, byte = null }) {
   return { at, gen, n, state: st, staleState: Number.isInteger(st) && st !== 0 ? st : null, staleByte: Number.isInteger(byte) && byte !== 0 ? byte : null, back: false, taken: false };
 }
