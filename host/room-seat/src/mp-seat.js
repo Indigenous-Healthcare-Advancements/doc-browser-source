@@ -69,7 +69,7 @@ import { createSeatAudio, soundButtonView, mainButtonView, soundPromptView } fro
 import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-seat-layout.js';
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
 import { createLeaseSessions, leaseView } from './room-lease-session.js';
-import { cardStateAfterEject, cardOutOnChange, cardOutOnCardIn, cardOutOnWrite, newCardOut, STALE_CARD_STATE_RELEASES, runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, newHorseStartText, newHorseInsertWatch, newHorseInsertDue, runNewHorseKeep, NEW_HORSE_INSERT_AFTER_MS, NEW_HORSE_INSERT_LIMIT, newHorseKeepAtCardOut, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
+import { cardStateAfterEject, cardGateOpen, cardOutOnChange, cardOutOnCardIn, cardOutOnWrite, newCardOut, STALE_CARD_STATE_RELEASES, runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, newHorseStartText, newHorseInsertWatch, newHorseInsertDue, runNewHorseKeep, NEW_HORSE_INSERT_AFTER_MS, NEW_HORSE_INSERT_LIMIT, newHorseKeepAtCardOut, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
 import { chooserView, currentRowName, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
 import { createSeatCalls, giveBackRefusedSeat } from './room-seat-net.js';
 import { checkGameFiles, gameRefusalText, gameCheckWanted } from './game-check.js';
@@ -471,7 +471,11 @@ const state = { phase: 'connecting', refused: null, settings: null, hasCard: fal
   cardWrites: 0, cardAcks: [], link: null, rtc: null, gone: false, goneReason: null, left: null, mode: roomSeat ? 'room' : 'lab', leaseEnd: null, roomEnd: null };
 // THE CARD BUTTON AT THE ATTRACT SCREEN ONLY (room-seat-input.js setCardGate; John R Reeves III, MHA, 2026-12-15):
 // the card button reaches the game only while its STATE is the attract screen's 0 (or not yet known), never in play.
-if (seatInput) seatInput.input.setCardGate(() => { const st = gameStateNow(); const ok = !Number.isInteger(st) || st === 0; if (!ok && Date.now() - gateTraceAt > 5000) { gateTraceAt = Date.now(); cardTrace('gate shut'); } return ok; });
+// DOC II (run 6, 2026-12-24): also open while the member holds the card (room-seat-swap.js cardGateOpen). (The reader
+// is read in a try: the gate is first asked before the reader's own line runs.)
+const staleRelease = () => !!handoff && STALE_CARD_STATE_RELEASES.includes(handoff.release);
+const holdsCard = () => { try { return { cardIn: reader.in, hasCard: !!state.hasCard, empty: reader.empty }; } catch { return { cardIn: true }; } };
+if (seatInput) seatInput.input.setCardGate(() => { const st = gameStateNow(); const ok = cardGateOpen({ st, stale: staleRelease(), ...holdsCard() }); if (!ok && Date.now() - gateTraceAt > 5000) { gateTraceAt = Date.now(); cardTrace('gate shut'); } return ok; });
 // THE GAME'S STATE AS THE CARD RULES READ IT (the card gate above, cardInPlay, gameTookCard, the new horse's insert
 // watch). A STATE that has not moved since the game's own eject of this card is left over, not the game holding a card:
 // it reads 0. DOC II's seat card word (mp-entry-watch.js DOC2_SEAT_CARD_WORD) reads 0 after the game hands the card
@@ -482,7 +486,6 @@ if (seatInput) seatInput.input.setCardGate(() => { const st = gameStateNow(); co
 // (cardGen is read only once an eject was seen: the gate is first asked before cardGen's own line runs.)
 // DOC II only (doc2, doc2en: STALE_CARD_STATE_RELEASES), the one game whose seat card word was seen left over.
 // Run 5 (2026-12-22): from the eject until the reader's card-in, and after it until the game's card byte moves on (room-seat-swap.js cardStateAfterEject).
-const staleRelease = () => !!handoff && STALE_CARD_STATE_RELEASES.includes(handoff.release);
 function gameStateNow() { return state.cardOut && staleRelease() ? cardStateAfterEject(state.board.counts.state, state.cardOut, cardGen, state.board.counts.cardByte) : state.board.counts.state; }
 // THE CARD TRACE (DOC II New horse put-back, live retest 2026-12-21: #138 did not clear it, so evidence first). Every
 // card event of the room seat adds one line to the page's own log, which "Report a problem" sends: the event, then
@@ -1420,7 +1423,7 @@ function roomCardWrite(gen, bytes) {
   // game's eject of this card, before it went back in: that write is the card file's last flush (run 5, 2026-12-22).
   // (A write after the card-in marks it taken: the game holds it.) The trailing flush still re-applies a new horse's
   // saving hold (review of #140: write 1 may have been DOC II's torn write); the save itself goes on as queued.
-  if (staleRelease() && cardOutOnWrite(state.cardOut, gen)) { if (newHorseWaiting()) newHorseWrote(); return; }
+  if (staleRelease() && cardOutOnWrite(state.cardOut)) { if (newHorseWaiting()) newHorseWrote(); return; }
   if (!reader.in) { reader.in = true; reader.inAt = Date.now(); }
   cardNowIn();
   if (newHorseWaiting()) newHorseWrote();
@@ -2495,6 +2498,10 @@ async function readerSwap(s, co, pick) {
   newCard = co.newHorse === true;
   state.hasCard = !newCard;
   state.checkedOut = { lastSeq: co.lastSeq, ...(newCard ? { newHorse: true } : {}), gen };
+  // Another horse or a New horse in the reader: on DOC II the last eject's record is not this card's (review of #141).
+  // Only Keep's refill (refillReader, the same horse) keeps it. Every other release keeps it: Rev D and DOC 2000 time
+  // the put-back after a change from the eject (reinsertAfterChoice).
+  if (staleRelease()) state.cardOut = null;
   state.newHorse = newCard ? { created: false, writes: 0, held: false, refused: null, name: null } : null;
   // The new card is in the member's hand, not in the game, until Insert is pressed (or, for a new horse, the game
   // writes it).
