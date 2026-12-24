@@ -187,8 +187,12 @@ export const STALE_CARD_STATE_RELEASES = Object.freeze(['doc2', 'doc2en']);
 // board posts it), any STATE reads 0: the card is out. The values the game left while it was out are kept (staleState;
 // staleByte, DOC II's card byte as it is). After the card-in the game holds the card once its card byte (without one,
 // its STATE) leaves the value it held while out; from then (taken) STATE is the game's own again.
-export function cardStateAfterEject(st, cardOut, gen, byte = null) {
-  if (!Number.isInteger(st) || st === 0 || !cardOut || cardOut.gen !== gen || cardOut.taken === true) return st;
+// RUN 6 (2026-12-24, カカ): the rule no longer ends at a new card generation. After the game's own hand-back the page
+// empties the reader (gen 1) and Keep fills it again (gen 2), so the old gen test ended the rule with the card in the
+// member's hand and DOC II's attract byte (1) shut the I key. Only the game taking a card ends it now (taken).
+// (gen is kept in the signature for the callers; it is not read.)
+export function cardStateAfterEject(st, cardOut, gen, byte = null) { // eslint-disable-line no-unused-vars
+  if (!Number.isInteger(st) || st === 0 || !cardOut || cardOut.taken === true) return st;
   if (cardOut.back !== true) return 0;
   if (byte === 0) return 0; // DOC II's card byte: no card in the game
   if (Number.isInteger(cardOut.staleByte) && Number.isInteger(byte)) return byte === cardOut.staleByte ? 0 : st;
@@ -206,12 +210,26 @@ export function cardOutWatch(cardOut, st, byte = null) {
   return cardOut;
 }
 /** A new eject's record: the generation, its time, and the values the game shows at it (0 is no left-over). */
+/**
+ * The card gate's answer on DOC II (mp-seat.js setCardGate; run 6, 2026-12-24): the card button may reach the game when
+ * the game's STATE as the card rules read it is 0, or when the member holds the card (a horse in the reader, not in the
+ * game: cardIn false). DOC II's seat card byte sits at 1 on the attract screen with no card (run 6: 14:38:36 to 14:40:12
+ * after the game's hand-back, and before the first New horse), which read as "the game holds a card".
+ */
+export function cardGateOpen({ st, stale = false, cardIn = false, hasCard = false, empty = false }) {
+  if (!Number.isInteger(st) || st === 0) return true;
+  return !!stale && !cardIn && !!hasCard && !empty;
+}
 export function newCardOut({ gen, at, n, st, byte = null }) {
   return { at, gen, n, state: st, staleState: Number.isInteger(st) && st !== 0 ? st : null, staleByte: Number.isInteger(byte) && byte !== 0 ? byte : null, back: false, taken: false };
 }
 /** A card write after the game's eject of this card, before it went back in: the card file's last flush, not the game holding the card (run 5, 2026-12-22: write 3 came after the save and set the card in again). */
-export function writeAfterEject(cardOut, gen) {
-  return !!cardOut && cardOut.gen === gen && cardOut.back !== true;
+// Before the card-in the game cannot hold a card from the reader, so any write while the record is not back and not
+// taken is the ejected card's last flush, even after Keep's refill (review of #141: a late flush after the refill must
+// not count the card in). Another horse or a New horse clears the record on DOC II (mp-seat.js readerSwap), so a new
+// horse the game writes with no press is never taken for a flush. (gen and empty: kept for the callers, not read.)
+export function writeAfterEject(cardOut, gen, empty = false) { // eslint-disable-line no-unused-vars
+  return !!cardOut && cardOut.taken !== true && cardOut.back !== true;
 }
 /**
  * The eject record at each card event, as mp-seat.js wires it (the run-5 replay test drives these same calls).
@@ -219,9 +237,10 @@ export function writeAfterEject(cardOut, gen) {
  * card-in proves the game holds the card (taken). onCardIn: the card is back in the reader. onChange: one watch
  * change at a time (review of #140: a card byte that moves away and back inside one batch is still seen).
  */
-export function cardOutOnWrite(cardOut, gen) {
-  if (writeAfterEject(cardOut, gen)) return true;
-  if (cardOut && cardOut.gen === gen && cardOut.back === true) cardOut.taken = true;
+export function cardOutOnWrite(cardOut, gen, empty = false) {
+  if (writeAfterEject(cardOut, gen, empty)) return true;
+  // Any other write proves the game holds a card: the rule ends (after the card-in, or a card the game made itself).
+  if (cardOut) cardOut.taken = true;
   return false;
 }
 export function cardOutOnCardIn(cardOut) { if (cardOut) cardOut.back = true; return cardOut; }
