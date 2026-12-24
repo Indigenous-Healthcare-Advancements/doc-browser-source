@@ -69,7 +69,7 @@ import { createSeatAudio, soundButtonView, mainButtonView, soundPromptView } fro
 import { seatLayout, layoutVars, padPreset, touchLayoutWanted } from './room-seat-layout.js';
 import { createWakeLock, createHaptics, guardPlayArea, readInsets, coarsePointer } from './room-seat-phone.js';
 import { createLeaseSessions, leaseView } from './room-lease-session.js';
-import { cardStateAfterEject, cardGateOpen, startGateOpen, newHorseWhileHeld, NEW_HORSE_HELD_TEXT, NEW_HORSE_HELD_MAKING_TEXT, cardOutOnChange, cardOutOnCardIn, cardOutOnWrite, newCardOut, STALE_CARD_STATE_RELEASES, runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, stationLine, isSeatStartLine, NEXT_RACE_TEXT, newHorseStartText, newHorseInsertWatch, newHorseInsertDue, runNewHorseKeep, NEW_HORSE_INSERT_AFTER_MS, NEW_HORSE_INSERT_LIMIT, newHorseKeepAtCardOut, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
+import { cardStateAfterEject, cardGateOpen, startGateOpen, newHorseWhileHeld, NEW_HORSE_HELD_TEXT, NEW_HORSE_HELD_MAKING_TEXT, cardOutOnChange, cardOutOnCardIn, cardOutOnWrite, newCardOut, STALE_CARD_STATE_RELEASES, runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, isHandLine, isCardInHandLine, savingLineDue, stationLine, isSeatStartLine, NEXT_RACE_TEXT, newHorseStartText, newHorseInsertWatch, newHorseInsertDue, runNewHorseKeep, NEW_HORSE_INSERT_AFTER_MS, NEW_HORSE_INSERT_LIMIT, newHorseKeepAtCardOut, cardOutChooser, changeAtCardOut } from './room-seat-swap.js';
 import { chooserView, currentRowName, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
 import { createSeatCalls, giveBackRefusedSeat } from './room-seat-net.js';
 import { checkGameFiles, gameRefusalText, gameCheckWanted } from './game-check.js';
@@ -302,6 +302,8 @@ const NEW_HORSE_START_TEXT = 'New horse: make your horse in the game. It can rac
 const BOOT_TEXT = 'Your game is starting. You join at the next break between races: usually 2 to 4 minutes, up to 6 on a long race.';
 let bootLine = null;
 const NEW_HORSE_SAVING_TEXT = 'Saving your new horse. Your buttons are off until it is saved.';
+// DOC II only: how long a new horse's card write waits before the saving line goes up (newHorseWrote).
+const NEW_HORSE_SAVING_SAY_MS = 2000;
 const NEW_HORSE_SAVED_TEXT = 'is saved. You can enter the next race.';
 // The saved line as it was put up (newHorseCreated): the seat's own line, which the station line may replace (P4 on
 // Smolcomp, doc-ops #1470: a new horse's seat kept it through two races it ran).
@@ -1331,7 +1333,7 @@ function maybeStart() {
       case 'card-swap': if (m.ok === true && Number.isSafeInteger(m.gen)) boardGen = m.gen; if (swapWait) { const r = swapWait; swapWait = null; r(m); } break; // the card in the reader was changed (boardCardSwap)
       // The card reader's own events (room seat only): the insert button, and the game's own eject.
       // (An insert press the board saw just before it acted on a card-swap still names the generation it had.)
-      case 'card-in': if (((m.gen ?? 0) === cardGen || (swapWait && (m.gen ?? 0) === boardGen)) && state.hasCard && !reader.empty) { reader.in = true; reader.inAt = Date.now(); cardNowIn(); } break;
+      case 'card-in': if (((m.gen ?? 0) === cardGen || (swapWait && (m.gen ?? 0) === boardGen)) && state.hasCard && !reader.empty) { reader.in = true; reader.inAt = Date.now(); cardNowIn(true); } break;
       case 'card-out': {
         if ((m.gen ?? 0) !== cardGen) break;
         // The member asked for the chooser at this card out (DOC 2000's Change horse while the card was in the game).
@@ -1445,8 +1447,12 @@ function roomCardWrite(gen, bytes) {
 // The card is in the game (the insert button, or the game wrote it): "[name] is in your hand. Press Insert card to
 // put it in." is no longer true, and is taken down at once (the seat test of 2026-11-24: it stayed up through the
 // whole race). The page's 1 s tick looks again, so the line is never up while the card is in.
-function cardNowIn() {
-  if (reader.in && !state.roomEnd && isHandLine(msg.textContent)) msg.textContent = SWAP_TEXT.cardNowIn(horseNow());
+// DOC II's refusals for a card in hand (NEW_HORSE_HELD_TEXT, NEW_HORSE_HELD_MAKING_TEXT) are taken down only by the
+// insert button's card-in (fromInsert; run 8, 2026-12-24: the refusal stayed up 90 s after the card went in). Never at
+// a card write or on the tick: in a creation with a card held, the torn write sets reader.in, and "nothing will be
+// saved" must stay up through the creation.
+function cardNowIn(fromInsert = false) {
+  if (reader.in && !state.roomEnd && (fromInsert ? isCardInHandLine(msg.textContent, horseNow()) : isHandLine(msg.textContent))) msg.textContent = SWAP_TEXT.cardNowIn(horseNow());
   paintStationLine();
 }
 // The line while the card is in the game says what is true now (room-seat-swap.js stationLine: the card in, a race
@@ -2198,7 +2204,14 @@ function newHorseWrote() {
   n.refused = null; // a new first save
   if (!n.held) { n.held = true; if (seatInput) seatInput.hold('new-horse', true); }
   // (A queue that has stopped sends nothing: its own paused notice stays.)
-  if (!state.roomEnd && !saveQueue.state().stopped) msg.textContent = NEW_HORSE_SAVING_TEXT;
+  if (state.roomEnd || saveQueue.state().stopped) return;
+  if (!staleRelease()) { msg.textContent = NEW_HORSE_SAVING_TEXT; return; }
+  // DOC II writes the card part way through making the horse (the torn card, answered in about half a second): the
+  // saving line waits NEW_HORSE_SAVING_SAY_MS and goes up only if that write is still owed, so a torn write's own
+  // line ("finish making your horse") is what the member sees (run 8, 2026-12-24: "Your buttons are off" showed after
+  // the parents, 3 minutes before the name).
+  const w = n.writes;
+  setTimeout(() => { if (savingLineDue(n, w, !!state.roomEnd, !!saveQueue.state().stopped, state.newHorse)) msg.textContent = NEW_HORSE_SAVING_TEXT; }, NEW_HORSE_SAVING_SAY_MS);
 }
 // The first save landed: a normal seat from here on.
 function newHorseCreated({ name }) {

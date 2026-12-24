@@ -237,6 +237,17 @@ export function newHorseWhileHeld(hold, byte) { return holdsCardOnly(hold) && DO
 // The game entered creation anyway (the byte 5 or 6 trigger): no Insert card advice, the card in hand cannot go in now.
 export const NEW_HORSE_HELD_MAKING_TEXT = (name) => `You hold ${name}, so this new horse can't be saved. Let the game finish its steps (nothing will be saved), or go back to Rooms and choose New horse.`;
 export const NEW_HORSE_HELD_TEXT = (name) => `${name} is in your hand. A new horse can't be made while you hold a card. Press Insert card to play ${name}, or go back to Rooms and choose New horse.`;
+// The two lines above are true only while the card is in the member's hand, like the hand line (run 8, 2026-12-24: the
+// refusal stayed up 90 s after the card went in and the game ran the horse). The card going in takes either down and
+// says "[name]'s card is in the game." (mp-seat.js cardNowIn).
+export const isHeldLine = (text, name) => typeof text === 'string' && (text === NEW_HORSE_HELD_TEXT(name) || text === NEW_HORSE_HELD_MAKING_TEXT(name));
+export const isCardInHandLine = (text, name) => isHandLine(text) || isHeldLine(text, name);
+// DOC II's saving line (mp-seat.js newHorseWrote, run 8): due NEW_HORSE_SAVING_SAY_MS after new horse write w only
+// while that write is still owed: the same new horse (current), no newer write, not saved, not answered (torn or
+// refused), its buttons still held, the seat not ending (ended) and its queue not stopped (stopped).
+export function savingLineDue(n, w, ended, stopped, current) {
+  return !!n && current === n && n.writes === w && !n.created && !n.refused && !!n.held && !ended && !stopped;
+}
 export function newCardOut({ gen, at, n, st, byte = null }) {
   return { at, gen, n, state: st, staleState: Number.isInteger(st) && st !== 0 ? st : null, staleByte: Number.isInteger(byte) && byte !== 0 ? byte : null, back: false, taken: false };
 }
