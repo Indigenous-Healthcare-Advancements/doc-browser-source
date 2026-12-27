@@ -37,7 +37,7 @@ export const mainViewSupported = () => typeof globalThis.RTCPeerConnection === '
 // candidate has failed; relayGraceMs: what a relay candidate is given for the others to come; connectMs: an attempt
 // must be connected this long after its answer (the media server hangs up at 10 s, so nothing connects after that);
 // directMs: the same for an offer that had no relay candidate where a relay is set up.
-export const VIEW_DEFAULTS = Object.freeze({ iceWaitMs: 3000, relayWaitMs: 8000, relayGraceMs: 200, connectMs: 11000, directMs: 4000, retryMinMs: 1000, retryMaxMs: 10000 });
+export const VIEW_DEFAULTS = Object.freeze({ iceWaitMs: 3000, relayWaitMs: 8000, relayGraceMs: 200, connectMs: 11000, directMs: 4000, heldEveryMs: 10000, retryMinMs: 1000, retryMaxMs: 10000 });
 const RELAY_RE = / typ relay(?: |$)/m;
 const hasTurn = (ice) => (Array.isArray(ice) ? ice : []).some((s) => (Array.isArray(s && s.urls) ? s.urls : [s && s.urls]).some((u) => /^turns?:/i.test(String(u || ''))));
 /** What kinds of candidates a session description carries: { host, srflx, relay }. */
@@ -64,6 +64,24 @@ export function opusStereo(sdp) {
   return lines.join(eol);
 }
 
+// THE PICTURE NEVER WAITS FOR THE SOUND (2026-12-27: a player's main screen ran 3 to 4 s behind their own seat). The media
+// server names both tracks as one stream, and a browser holds the picture of such a pair back until its sound catches up
+// (lip sync, up to several seconds). When the room's sound stumbles, as it does on a busy PC, its clock falls behind for
+// good, and every stumble adds to the picture's delay. Measured (doc-lab main-delay-1227): one 1 s stumble left the
+// picture 1.1 s behind a minute later, five of 0.4 s left 2.4 s, one of 3 s left 2.9 s. Both are live, so neither has to wait: the
+// sound is named as a stream of its own here, and the browser plays each as it comes.
+/** The sound's own stream id: a fixed one, so it is always a valid id (at most 64 characters, RFC 8830). */
+export const SOUND_STREAM = 'doc-room-main-sound';
+/** A media server's answer with its sound in a stream of its own. One without sound comes back as it was. */
+export function soundApart(sdp) {
+  if (typeof sdp !== 'string') return sdp;
+  let sound = false;
+  return sdp.split(/(\r?\n)/).map((l) => {
+    if (l.startsWith('m=')) sound = l.startsWith('m=audio ');
+    return sound ? l.replace(/^(a=(?:ssrc:\d+ )?msid:)([^ -][^ ]*)( |$)/, `$1${SOUND_STREAM}$3`) : l;
+  }).join('');
+}
+
 // createMainView({ video, whepUrl, audio, onAudio, RTC, fetchImpl, setTimer, clearTimer, now, log }): { start(), stop(), restart(), state() }.
 // audio (default on): the room's main cabinet sound is asked for too. It is never played by the video element (the
 // page keeps that muted): onAudio(stream) hands the page the stream that carries it, for its own sound path
@@ -78,7 +96,7 @@ export function createMainView({
   policy = null,
 } = {}) {
   if (!video || !whepUrl || typeof RTC !== 'function') throw new Error('main view: missing video, WHEP url or WebRTC');
-  const st = { state: 'idle', attempts: 0, connects: 0, lastError: null, audio: false, offer: null };
+  const st = { state: 'idle', attempts: 0, connects: 0, lastError: null, audio: false, offer: null, heldMs: null, heldMaxMs: null };
   let pc = null;
   let session = null;
   let retryTimer = null;
@@ -89,7 +107,30 @@ export function createMainView({
   let needRelay = false;
 
   const tellAudio = (s) => { st.audio = !!s; try { onAudio(s); } catch { /* the page's own sound path */ } };
-  function closePc() { if (connectTimer !== null) { clearTimer(connectTimer); connectTimer = null; } if (pc) { try { pc.close(); } catch { /* closed */ } pc = null; if (st.audio) tellAudio(null); } }
+  // HOW LONG THE BROWSER HELD THE PICTURE BACK, on average over the last heldEveryMs, and the highest such average so far (state()): the part
+  // of the main screen's delay that grows (soundApart, above). Not the way from the room, which stays small.
+  let heldTimer = null;
+  let heldFor = null; // the connection being watched: one watcher each, however often it says 'connected'
+  function watchHeld(p) {
+    if (typeof p.getStats !== 'function' || heldFor === p) return;
+    heldFor = p;
+    let last = null;
+    const again = () => { if (heldFor === p && pc === p) heldTimer = setTimer(look, VIEW_DEFAULTS.heldEveryMs); };
+    const look = async () => {
+      let r = null;
+      try { r = await p.getStats(); } catch { r = null; }
+      if (pc !== p) return;
+      if (r) r.forEach((x) => {
+        if (x.type !== 'inbound-rtp' || x.kind !== 'video' || !(x.jitterBufferEmittedCount >= 0)) return;
+        const n = x.jitterBufferEmittedCount - (last ? last.n : 0);
+        if (last && n > 0) { st.heldMs = Math.round(((x.jitterBufferDelay - last.d) / n) * 1000); st.heldMaxMs = Math.max(st.heldMaxMs ?? 0, st.heldMs); }
+        last = { n: x.jitterBufferEmittedCount, d: x.jitterBufferDelay };
+      });
+      again();
+    };
+    look();
+  }
+  function closePc() { if (heldTimer !== null) { clearTimer(heldTimer); heldTimer = null; } heldFor = null; st.heldMs = null; if (connectTimer !== null) { clearTimer(connectTimer); connectTimer = null; } if (pc) { try { pc.close(); } catch { /* closed */ } pc = null; if (st.audio) tellAudio(null); } }
   function retry(why) {
     st.lastError = String(why).slice(0, 120);
     st.state = 'retrying';
@@ -130,12 +171,16 @@ export function createMainView({
       p.addTransceiver('video', { direction: 'recvonly' });
       if (audio) p.addTransceiver('audio', { direction: 'recvonly' });
       const tracks = [];
+      let both = null; // the picture and the sound in one stream of ours: they come in two (soundApart)
       p.addEventListener('track', (e) => {
         if (pc !== p) return;
         if (e.track && !tracks.includes(e.track)) tracks.push(e.track);
         // One stream with the picture and the sound on the (muted) video element: Chrome hands a remote sound track
         // to Web Audio only while a media element holds it too.
-        const ms = e.streams && e.streams[0] ? e.streams[0] : (MediaStreamImpl ? new MediaStreamImpl(tracks) : null);
+        // It is our own stream: putting the tracks together here does not tie their timing, only the server's naming does.
+        if (both && e.track) { if (typeof both.addTrack === 'function') both.addTrack(e.track); }
+        else if (MediaStreamImpl) both = new MediaStreamImpl(tracks);
+        const ms = both || (e.streams && e.streams[0]) || null;
         if (video.srcObject !== ms) video.srcObject = ms;
         const play = video.play && video.play();
         if (play && typeof play.catch === 'function') play.catch(() => {});
@@ -150,7 +195,7 @@ export function createMainView({
       p.addEventListener('connectionstatechange', () => {
         if (pc !== p) return;
         if (p.connectionState === 'connected') {
-          st.state = 'live'; st.connects++; retryMs = VIEW_DEFAULTS.retryMinMs; needRelay = false; log('main view: live');
+          st.state = 'live'; st.connects++; retryMs = VIEW_DEFAULTS.retryMinMs; needRelay = false; log('main view: live'); watchHeld(p);
           if (connectTimer !== null) { clearTimer(connectTimer); connectTimer = null; }
         }
         else if (p.connectionState === 'failed' || p.connectionState === 'disconnected' || p.connectionState === 'closed') retry(`connection ${p.connectionState}`);
@@ -177,7 +222,9 @@ export function createMainView({
       session = /^[A-Za-z0-9-]{1,64}$/.test(id) ? `${whepUrl}/${id}` : null;
       let answer = await res.text();
       if (policy) { try { answer = policy.sdp(answer); } catch { retry('answer refused by the policy'); return; } }
-      await p.setRemoteDescription({ type: 'answer', sdp: answer });
+      // A browser that will not take the changed answer gets it as the server made it (the picture may then wait for the sound).
+      const apart = soundApart(answer);
+      try { await p.setRemoteDescription({ type: 'answer', sdp: apart }); } catch (err) { if (apart === answer || pc !== p) throw err; await p.setRemoteDescription({ type: 'answer', sdp: answer }); }
       if (pc !== p || p.connectionState === 'connected') return;
       // The page's own time for the connection (the browser gives a connection up only after half a minute).
       const direct = turn && kinds.relay === 0;
