@@ -38,7 +38,7 @@ import { roomEndOfSeat, SEAT_END_REASONS, SEAT_SLOW_REASON, roomCapOf, ROOM_REST
 import { REQUEST_TIMEOUT_MS as SAVE_REQUEST_MS } from './room-save-queue.js';
 import { giveBackRefusedSeat, createSeatCalls } from './room-seat-net.js';
 import { leaseView } from './room-lease-session.js';
-import { runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, cardOutChooser, changeAtCardOut, newHorseStartText, newHorseInsertWatch, NEW_HORSE_INSERT_LIMIT, newHorseKeepAtCardOut, runNewHorseKeep } from './room-seat-swap.js';
+import { keepsFoal, KEEP_FOAL_PICK, runHorseSwap, refusalWords, SWAP_TEXT, SWAP_FALLBACK_TEXT, cardOutChooser, changeAtCardOut, newHorseStartText, newHorseInsertWatch, NEW_HORSE_INSERT_LIMIT, newHorseKeepAtCardOut, runNewHorseKeep } from './room-seat-swap.js';
 import { chooserView, currentRowName, createHorseChooser, createFacadeChooser } from './room-seat-chooser.js';
 import { createStreamLobby, createStreamLeaseChain, streamSeatMetas, streamEndNote, LINK_LOST_RE, NEW_HORSE_WORDS, LEAVE_DRAIN_MS } from './stream-seat-lobby.js';
 import { roomSeatIntake, isReload, handoffIceServers, mainViewIceServers, ROOM_SEAT_HANDOFF_KEY, wayBackWords, serverNow } from './room-seat-handoff.js';
@@ -203,6 +203,9 @@ const chain = createStreamLeaseChain();
 let topGen = 0; // the highest card generation this page has seen or asked for
 let liveCard = null; // the card (base64) as the game last wrote it for the lease held now, or its checkout's (autoReinsert)
 let reinsertRun = null; // the DOC 2000 re-insert under way (autoReinsert), or null
+// The newest writes with the lease each went to: a foal's, refused as another horse's, go again as the new horse's (keepFoal).
+const recentWrites = [];
+const RECENT_WRITES = 32;
 let swapOutAt = null; // the eject a change answered: its card goes back timed from it (reinsertAfterChoice)
 let lastReaderPutAt = -Infinity; // when the page last asked the room to empty or refill the reader (readerPut)
 function onWrite(w) {
@@ -221,6 +224,7 @@ function onWrite(w) {
     if (swapWait && g === swapWait.gen) { const sw = swapWait; swapWait = null; clearTimeout(sw.timer); sw.resolve({ ok: true, gen: g, seen: 'write' }); }
     // The card as the game last wrote it: what the DOC 2000 re-insert puts back in the reader (autoReinsert).
     if (own === lobby && !state.otherHorse) liveCard = b64(w.bytes);
+    if (!recentWrites.some((x) => x.n === w.n)) { recentWrites.push({ n: w.n, bytes: w.bytes, own }); if (recentWrites.length > RECENT_WRITES) recentWrites.shift(); }
     if (!own.write(w.n, w.bytes)) state.writes.dup++;
     // A card the game writes is in the game (mp-seat.js roomCardWrite); a late write of the gen that came out is not.
     if (own === lobby && !rd.in && !rd.empty && !(state.cardOut && state.cardOut.lobby === lobby && state.cardOut.gen === g)) { rd.in = true; rd.idle = false; if (state.card) state.card.in = true; cardWentIn(); }
@@ -1335,11 +1339,13 @@ function makeLobby(view) {
 // closed (once this horse's own writes have landed) and the seat leaves, with OTHER_HORSE_TEXT. A race owed, or a beat
 // that did not answer: nothing is closed (a close with a race owed is an abandon), the buttons stay held, the member is
 // told to leave once the race is done (OTHER_HORSE_OWED_TEXT), and the seat looks again every OTHER_HORSE_RECHECK_MS.
-// Not here: the browser seat's New horse offer for the other horse, which only the pilot's stable makes (it keeps the
-// card the game wrote, and a room seat's lobby never offers it).
+// WHERE THE LOBBY LETS A NEW HORSE BE MADE HERE the foal is kept instead (room-seat-swap.js keepsFoal; mp-seat.js
+// keepFoal): a new lease for it, and the card stays where the game wrote it. The room is asked for nothing new, so it
+// works with every host's room as it is: only the page's own book of which lease a write belongs to moves on.
 const OTHER_HORSE_TEXT = (name) => `The card in your reader is not ${name}. Nothing was saved for the new horse. To make a new horse, go back to Rooms and choose New horse.`;
 const OTHER_HORSE_OWED_TEXT = (name) => `The card in your reader is not ${name}. Nothing was saved for the new horse, and your buttons are off. A race is still open for ${name}, so this seat was not closed for you. Press Leave seat to finish.`;
 const OTHER_HORSE_CHECK_TEXT = (name) => `The card in your reader is not ${name}. Your buttons are off while this seat checks that no race is open.`;
+const KEEP_FOAL_TEXT = SWAP_TEXT.doneAdopt;
 const OTHER_HORSE_DRAIN_MS = SAVE_REQUEST_MS + POST_MS;
 const OTHER_HORSE_RECHECK_MS = 15000;
 // The other horse reported while a change runs: decided once the change is over (otherHorseAfterChange).
@@ -1371,9 +1377,34 @@ async function otherHorseCheck(o, me) {
   if (state.otherHorse !== o || o.ending || seatEnding()) return;
   const r = await me.raceOwed();
   if (state.otherHorse !== o || o.ending || seatEnding()) return;
-  if (r.fresh && r.owed === false) { otherHorseEnd(o, me); return; }
+  if (r.fresh && r.owed === false) {
+    const k = await keepFoal(o, me);
+    if (k === 'done' || state.otherHorse !== o || o.ending || seatEnding()) return;
+    if (k !== 'race_owed') { otherHorseEnd(o, me); return; }
+    r.owed = true;
+  }
   if (r.fresh && r.owed) { o.owed = true; say(OTHER_HORSE_OWED_TEXT(horseNow())); }
   o.timer = setTimeout(() => otherHorseCheck(o, me), OTHER_HORSE_RECHECK_MS);
+}
+// 'done': the foal is the seat's horse now. 'race_owed': the room still has a race in flight (looked at again). null: it
+// cannot be kept here, and the seat ends the safe way.
+async function keepFoal(o, me) {
+  if (!chooser || !seatCalls || swapRun) return null;
+  let a = null;
+  try { a = (await askHorses()).a; } catch { a = null; }
+  if (state.otherHorse !== o || seatEnding() || me !== lobby) return null;
+  if (!a || a.network || a.status !== 200 || !keepsFoal(a.body, handoff ? handoff.release : null)) return null;
+  const n = me.nOf(o.seq);
+  if (n === null || chain.of(topGen) !== me) return null;
+  say(KEEP_FOAL_TEXT);
+  const r = await changeTo({ ...KEEP_FOAL_PICK, fromN: n });
+  if (r && r.outcome === 'done') {
+    me.forgetOther();
+    if (state.otherHorse === o) { state.otherHorse = null; if (seatInput) seatInput.unholdWhenIdle('other-horse'); inputChanged(); }
+    return 'done';
+  }
+  notePage(`the new horse was not kept (${String((r && r.code) || 'no change').slice(0, 40)})`);
+  return r && r.code === 'race_owed' ? 'race_owed' : null;
 }
 async function otherHorseEnd(o, me) {
   o.ending = true;
@@ -1769,7 +1800,7 @@ async function askChangeHorse() {
   }
 }
 // Step 1: the old horse's writes all landed. The game's last write after its eject is given CARD_SETTLE_MS to arrive.
-async function oldCardOut(old) {
+async function oldCardOut(old, adopt = false) {
   const since = performance.now() - rd.outAt;
   if (rd.outAt && since < CARD_SETTLE_MS) await wait(CARD_SETTLE_MS - since);
   // The board's last look at the card (mp-seat.js oldCardOut's card-final): a write it finds reaches this page first.
@@ -1781,7 +1812,7 @@ async function oldCardOut(old) {
     });
   }
   if (seatEnding()) return { ok: false, words: SWAP_FALLBACK_TEXT };
-  if (cardInPlay()) return { ok: false, words: SWAP_TEXT.cardIn(horseNow()) };
+  if (!adopt && cardInPlay()) return { ok: false, words: SWAP_TEXT.cardIn(horseNow()) };
   const d = await old.drain(LEAVE_DRAIN_MS);
   return d.owed > 0 ? { ok: false, words: SWAP_TEXT.cardBusy(horseNow()) } : { ok: true };
 }
@@ -1849,6 +1880,19 @@ async function readerSwap(l, co) {
   state.newHorse = co.newHorse ? { created: false, name: null, refused: null } : null;
   return { ok: true };
 }
+// Step 6 for a kept foal: the reader is not touched. The card's generation is the new lease's from here, and the foal's
+// writes the first lease was refused go again as the new horse's (their n is still unacknowledged in the room).
+function readerKeep(run, l, pick) {
+  const foal = recentWrites.filter((x) => x.own === run.old && x.n >= pick.fromN).sort((a, b) => a.n - b.n);
+  if (!foal.length) return { ok: false, why: 'no card' };
+  if (!chain.hand(topGen, run.old, l)) return { ok: false, why: 'gen' };
+  state.newHorse = { created: false, name: null, refused: null };
+  state.cardOut = null;
+  newHorseWrote();
+  for (const w of foal) { w.own = l; l.write(w.n, w.bytes); }
+  liveCard = b64(foal[foal.length - 1].bytes);
+  return { ok: true };
+}
 function armSwapWait(w) {
   if (w.timer) clearTimeout(w.timer);
   w.timer = setTimeout(() => { if (swapWait === w) { swapWait = null; w.resolve({ ok: false, gen: w.gen, why: 'no answer' }); } }, SWAP_ANSWER_MS);
@@ -1866,7 +1910,7 @@ function swapDeps(run, pick) {
     onStep: (name) => { run.step = name; if (state.swap) state.swap.step = name; },
     ended: () => seatEnding(),
     wait,
-    cardOut: () => oldCardOut(run.old),
+    cardOut: () => oldCardOut(run.old, pick.adopt === true),
     hold: () => seatCalls.room('hold'),
     releaseHold: () => seatCalls.room('release-hold'),
     // THE SAME REQUEST every time (the lobby's retry rule): the OLD lease id, and the horse or new_horse asked for.
@@ -1880,7 +1924,7 @@ function swapDeps(run, pick) {
     },
     adopt: (reply) => adoptLease(run, reply, pick),
     checkout: (l) => checkoutLease(l),
-    cardSwap: (l, co) => readerSwap(l, co),
+    cardSwap: (l, co) => (pick.adopt ? readerKeep(run, l, pick) : readerSwap(l, co)),
     rebind: (t) => seatCalls.room('rebind', { ticket: t }),
     ticketLive: (expS) => Number.isFinite(expS) && serverNow(handoff, Date.now()) < expS * 1000 - TICKET_MARGIN_MS,
     abandon: (l) => l.abandon(),
@@ -1891,8 +1935,8 @@ async function changeTo(pick) {
   try { return await changeToRun(pick); } finally { otherHorseAfterChange(); }
 }
 async function changeToRun(pick) {
-  if (swapRun || seatEnding() || !chooser || !seatCalls || !pick || pick.adopt) return { outcome: 'kept', words: SWAP_FALLBACK_TEXT };
-  if (cardInPlay()) { const words = SWAP_TEXT.cardIn(horseNow()); chooser.fail(words); return { outcome: 'kept', words }; }
+  if (swapRun || seatEnding() || !chooser || !seatCalls || !pick || (pick.adopt && !Number.isSafeInteger(pick.fromN))) return { outcome: 'kept', words: SWAP_FALLBACK_TEXT };
+  if (!pick.adopt && cardInPlay()) { const words = SWAP_TEXT.cardIn(horseNow()); chooser.fail(words); return { outcome: 'kept', words }; }
   const run = { old: lobby, oldView: curView, session: null, view: null, step: null, oldEnd: null, newEnd: null };
   swapRun = run;
   state.swap = { to: pick.newHorse ? 'new' : 'horse', step: null, outcome: null, code: null, steps: [] };
@@ -1929,9 +1973,10 @@ async function changeToRun(pick) {
   state.changes = (state.changes || 0) + 1;
   chooser.close();
   if (run.newEnd) { leaseEnded(run.newEnd); return r; }
-  const words = r.newHorse ? SWAP_TEXT.doneNew : SWAP_TEXT.done(pick.name);
-  say(words);
-  reinsertAfterChoice();
+  // (A kept foal: its save may have landed already, and then its own line is up.)
+  const words = pick.adopt ? SWAP_TEXT.doneAdopt : r.newHorse ? SWAP_TEXT.doneNew : SWAP_TEXT.done(pick.name);
+  if (!pick.adopt || (state.newHorse && !state.newHorse.created && !state.newHorse.refused)) say(words);
+  if (!pick.adopt) reinsertAfterChoice();
   return { ...r, words };
 }
 // ---- PHONE LINK (PLAN 9.6; the lobby's api/room/phone-link): the cabinet seat's "load from your phone". The seat asks

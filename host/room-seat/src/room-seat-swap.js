@@ -329,6 +329,17 @@ const codeOf = (body) => (body && typeof body.code === 'string' && /^[a-z0-9_]{1
 const okReply = (r) => !!r && !r.network && r.status >= 200 && r.status < 300 && !!r.body && r.body.ok !== false;
 const noAnswer = (r) => !r || r.network === true || r.status >= 500 || r.status === 0;
 
+// A FOAL BRED IN THE SEAT (Discord, 2026-12-27: a member retired a horse at race 20, bred it, and the foal was lost).
+// The game writes the foal over the card in the reader, so its first save is refused as another horse's. On the real
+// stable, where the lobby lets a new horse be made in this room, the seat keeps it by itself: the same change as
+// "New horse", with the card the game wrote taken as the new horse's. No question is asked (the only other choice was
+// to lose the foal). Not on DOC II, whose rooms do not keep a foal (its queue has dropped that card already).
+export const KEEP_FOAL_PICK = Object.freeze({ newHorse: true, name: 'your new horse', adopt: true });
+export function keepsFoal(body, release) {
+  return !!body && body.ok === true && body.scope === 'stable' && body.new_horse === true && body.can_swap === true
+    && typeof release === 'string' && !STALE_CARD_STATE_RELEASES.includes(release);
+}
+
 /**
  * runHorseSwap(choice, deps) -> { outcome, code, words, session, steps, ... }
  *   choice  { horseId, name } for one of the member's horses, or { newHorse: true, name } (adopt: true when the card

@@ -199,6 +199,10 @@ export function createStreamLobby({
       stats.closed = r;
       return r;
     },
+    /** The room's n of one of this lease's seqs, or null (the refused write of THE OTHER HORSE). */
+    nOf(seq) { for (const [n, s] of seqOf) if (s === seq) return n; return null; },
+    /** The foal's writes are the new lease's now (room-save-queue.js forgetOther). */
+    forgetOther() { return queue && typeof queue.forgetOther === 'function' ? queue.forgetOther() : Promise.resolve(0); },
     /** The seat has moved on from this lease (the lobby ended it in the swap): no more beats, its end is not the seat's.
      *  Its queue stays, so a late write of its card still goes to the stash under this lease. */
     retire() { if (retired) return; retired = true; lease.stop(); },
@@ -272,8 +276,16 @@ export function createStreamLeaseChain() {
     /** The lobby a write of generation gen is saved with, or null. */
     of(gen) {
       const g = Number.isSafeInteger(gen) ? gen : 0;
-      const c = chain.find((x) => x.gen === g);
-      return c ? c.lobby : null;
+      for (let i = chain.length - 1; i >= 0; i--) if (chain[i].gen === g) return chain[i].lobby; // (a kept foal's is here twice: the newest)
+      return null;
+    },
+    /** A FOAL KEPT IN THE SEAT: the card the game wrote stays in the reader, so its generation stays too, and that
+     *  generation is the new lease's from here. Only the newest one, and only from the lease it is with now. */
+    hand(gen, from, to) {
+      const c = chain[chain.length - 1];
+      if (!c || !to || c.gen !== gen || c.lobby !== from) return false;
+      chain.push({ gen, lobby: to });
+      return true;
     },
     /** The room's write n of generation gen, to its lease's lobby: 'saved' (taken, or a duplicate the lobby acks), or
      *  'no_lease' (never acked: no lease of that generation). */
