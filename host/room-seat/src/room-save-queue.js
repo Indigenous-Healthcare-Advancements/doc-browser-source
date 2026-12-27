@@ -423,6 +423,20 @@ export function createSaveQueue({
     unstashed: () => loose.size,
     /** The held writes refused as another horse's card (code 'other_horse'): never this lease's horse's to save. */
     heldOther: () => heldItems.filter((x) => x.other === true).length,
+    /** Those writes are saved as the new horse's under its own lease (the seat kept the foal): this lease forgets them,
+     *  held list and stash, so they are never said to be owed nor posted late as this horse's. */
+    forgetOther() {
+      const gone = heldItems.filter((x) => x.other === true);
+      if (!gone.length) return Promise.resolve(0);
+      for (const x of gone) { heldItems.splice(heldItems.indexOf(x), 1); loose.delete(x); stats.held--; }
+      changed();
+      return (async () => {
+        for (const x of gone) {
+          try { await x.stashed; if (stash && typeof stash.dropSeq === 'function') await stash.dropSeq(handoff.lease_id, x.seq); } catch { /* the entry expires */ }
+        }
+        return gone.length;
+      })();
+    },
     /** Stop for good (why: 'ended' when the lease has ended, the default 'stopped'). */
     stop: (why = 'stopped') => stop(why),
   };
